@@ -302,11 +302,8 @@ class LCA:
                 self._lca_streams.add(s)
         self._lca_streams = sorted(self._lca_streams, key=lambda s: s.ID)
         self._system = system
-        try: # for older versions of biosteam without the `_LCA` attribute
-            system._LCA = self
-        except AttributeError:
-            pass
-        
+        system._LCA = self
+
 
     def add_other_item(self, item, f_quantity, unit=''):
         '''Add other :class:`ImpactItem` in LCA.'''

@@ -10,11 +10,8 @@ from qsdsan import _compat
 def test_biosteam_compatibility_aliases():
     assert _compat.ProcessSpecification is bst._unit.ProcessSpecification
     assert _compat.UnitGraphics is bst._graphics.UnitGraphics
-    expected_timer = getattr(bst.utils, 'Timer', None)
-    if expected_timer is None:
-        expected_timer = bst.utils.TicToc
-    assert _compat.Timer is expected_timer
-    assert hasattr(_compat.NotImplementedMethod, '__call__')
+    assert _compat.Timer is bst.utils.Timer
+    assert _compat.NotImplementedMethod is bst.utils.NotImplementedMethod
 
 
 def test_thermosteam_chemical_compatibility_aliases():
