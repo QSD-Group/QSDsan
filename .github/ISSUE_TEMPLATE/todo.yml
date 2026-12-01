@@ -1,0 +1,30 @@
+name: TODO (maintainers)
+description: Internal work item or deferred follow-up
+title: "TODO: "
+labels: [todo]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+      description: What needs to be done?
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Completion criteria, if not obvious.
+  - type: textarea
+    id: related
+    attributes:
+      label: Related
+      description: Linked issues, PRs, files, or upstream references.
+  - type: dropdown
+    id: filed-by
+    attributes:
+      label: Filed by
+      options:
+        - A person
+        - A person with agent assistance
+        - An agent

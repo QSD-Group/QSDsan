@@ -4,7 +4,7 @@ Change Log
 This document records notable changes to `QSDsan <https://github.com/QSD-Group/QSDsan>`_. We aim to follow `Semantic Versioning <https://semver.org/>`_.
 
 
-`1.6.0`_
+`1.5.4`_
 --------
 - Generalized :class:`~.unit_operations.HydrothermalLiquefaction` and :class:`~.unit_operations.Hydroprocessing` per `#125 <https://github.com/QSD-Group/QSDsan/issues/125>`_, also fixed some bugs.
 - Added a platform-wide test that any ``SanUnit`` declaring ``auxiliary_unit_names`` actually assigns every declared name, to catch this bug class generally. Original ``HydrothermalLiquefaction``, ``Hydrotreating``, and ``Hydrocracking`` were moved to ``exposan.htl`` as they are specific to that implementation.
@@ -367,7 +367,7 @@ Official release of ``QSDsan`` v1.0.0!
 .. _Trimmer et al.: https://doi.org/10.1021/acs.est.0c03296
 
 .. Commit links
-.. _1.6.0: https://github.com/QSD-Group/QSDsan/releases/tag/v1.6.0
+.. _1.5.4: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.4
 .. _1.5.3: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.3
 .. _1.5.2: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.2
 .. _1.5.1: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.1

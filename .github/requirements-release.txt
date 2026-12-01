@@ -1,2 +1,2 @@
-thermosteam==0.55.0
-biosteam==2.55.0
+thermosteam==0.55.4
+biosteam==2.55.4
