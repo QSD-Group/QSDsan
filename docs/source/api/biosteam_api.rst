@@ -90,7 +90,8 @@ Utilities and costing globals
    * - ``qs.default``
      - Reset utilities, the CEPCI, and/or the active flowsheet to ``qsdsan``'s
        defaults; choose what to reset with ``utilities`` / ``CEPCI`` / ``flowsheet``
-       (e.g. ``qs.default(flowsheet=False)``).
+       (e.g. ``qs.default(flowsheet=False)``). The default thermo is kept unless
+       ``thermo=True``.
    * - ``qs.default_utilities``
      - Reset utilities to their defaults.
    * - ``qs.stream_utility_prices``

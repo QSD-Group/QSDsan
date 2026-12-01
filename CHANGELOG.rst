@@ -4,6 +4,11 @@ Change Log
 This document records notable changes to `QSDsan <https://github.com/QSD-Group/QSDsan>`_. We aim to follow `Semantic Versioning <https://semver.org/>`_.
 
 
+`1.5.5`_
+--------
+- :func:`qsdsan.default` takes a new ``thermo`` argument (default ``False``) so it keeps the default thermo that ``biosteam.default`` now clears (BioSTEAM 2.55.6); pass ``thermo=True`` to clear it as well.
+
+
 `1.5.4`_
 --------
 - Generalized :class:`~.unit_operations.HydrothermalLiquefaction` and :class:`~.unit_operations.Hydroprocessing` per `#125 <https://github.com/QSD-Group/QSDsan/issues/125>`_, also fixed some bugs.
@@ -367,6 +372,7 @@ Official release of ``QSDsan`` v1.0.0!
 .. _Trimmer et al.: https://doi.org/10.1021/acs.est.0c03296
 
 .. Commit links
+.. _1.5.5: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.5
 .. _1.5.4: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.4
 .. _1.5.3: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.3
 .. _1.5.2: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.2

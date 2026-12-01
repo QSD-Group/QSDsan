@@ -153,7 +153,7 @@ def __getattr__(name):
 def __dir__():
     return sorted((*globals(), *_lazy_modules, *_legacy_aliases, 'CEPCI'))
 
-def default(utilities=True, CEPCI=True, flowsheet=True):
+def default(utilities=True, CEPCI=True, flowsheet=True, thermo=False):
     '''
     Reset utilities, the chemical plant cost index (CEPCI), and/or the active
     flowsheet back to ``qsdsan``'s defaults (whichever are requested).
@@ -171,6 +171,11 @@ def default(utilities=True, CEPCI=True, flowsheet=True):
         clearing all registered streams, units, systems, and LCA objects
         (impact indicators/items, construction, and transportation). The default
         is True.
+    thermo : bool, optional
+        Whether to also clear the default thermodynamic property package
+        (as ``biosteam.default`` does). The default is False, so the thermo set
+        by :func:`qsdsan.set_thermo` is kept and streams can still be created
+        right after resetting.
 
     Notes
     -----
@@ -184,7 +189,7 @@ def default(utilities=True, CEPCI=True, flowsheet=True):
     --------
     `biosteam.default <https://biosteam.readthedocs.io/en/latest/API/process_tools/default.html>`_
     '''
-    _bst.default(utilities=utilities, CEPCI=CEPCI, flowsheet=False)
+    _bst.default(utilities=utilities, CEPCI=CEPCI, flowsheet=False, thermo=thermo)
     # `biosteam.default` resets the native stream/unit/system ticket counters; do the
     # same for the qsdsan LCA classes, whose ticket_numbers are also class-level
     # globals that `set_flowsheet` does not swap.
