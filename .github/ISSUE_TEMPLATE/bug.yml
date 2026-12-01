@@ -47,4 +47,4 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I reproduced this on the latest release or main/beta branch
+        - label: I reproduced this on the latest release or main branch
