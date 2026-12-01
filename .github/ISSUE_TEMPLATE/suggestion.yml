@@ -1,0 +1,38 @@
+name: Feature, enhancement, or documentation
+description: Suggest something new, or point out a docs problem
+labels: []
+body:
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      options:
+        - New feature or unit/process model
+        - Improvement to existing behavior
+        - Documentation (docstring, tutorial, or docs page)
+        - Other
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the suggestion
+      description: What would you like, or what is wrong or missing in the docs (please include the page or file)?
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Use case
+      description: What are you trying to do? Skip if obvious.
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Proposed API, references, related issues, etc.
+  - type: dropdown
+    id: filed-by
+    attributes:
+      label: Filed by
+      options:
+        - A person
+        - A person with agent assistance
+        - An agent
