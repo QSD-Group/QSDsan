@@ -69,6 +69,15 @@ All knobs live in `config.py` and read from env vars: `CHATBOT_GEN_MODEL`
 support it, e.g. Haiku 4.5), `CHATBOT_GEN_MAX_TOKENS` (default 2048), `CHATBOT_TOP_K`,
 `CHATBOT_SIMILARITY_THRESHOLD`, `CHATBOT_INDEX_URL`.
 
+## Model review
+
+A monthly workflow (`.github/workflows/model-review.yml`, script `check_models.py`)
+opens a GitHub issue when the `anthropic` SDK knows a model ID that is not in
+`known_models.txt`; it needs no API key. To test a candidate, run
+`python docs/chatbot/eval/compare_models.py --b <model-id>` (add `--estimate` first
+to see the cost; needs `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY`). Results go to
+the git-ignored `tmps/chatbot_compare/`.
+
 ## Secrets
 
 `ANTHROPIC_API_KEY` and `VOYAGE_API_KEY` live ONLY in the Render dashboard and the

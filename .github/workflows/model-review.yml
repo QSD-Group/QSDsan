@@ -1,0 +1,47 @@
+name: Model review
+
+# Monthly reminder to check whether Anthropic released a model that might suit
+# the docs chatbot better. Needs no API key: docs/chatbot/check_models.py reads
+# the model IDs known to the latest `anthropic` SDK and compares them with
+# docs/chatbot/known_models.txt. Opens a GitHub issue only when something is new.
+on:
+  schedule:
+    # First of every month at 14:00 UTC.
+    - cron: "0 14 1 * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: pip install -U anthropic
+
+      - name: Build the review report
+        run: python docs/chatbot/check_models.py --out model_review.md
+
+      - name: Open (or update) the review issue
+        if: hashFiles('model_review.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title=$(head -n1 model_review.md | sed 's/^# //')
+          tail -n +3 model_review.md > body.md
+          gh label create model-review --color 0E8A16 \
+            --description "Periodic Claude model review" 2>/dev/null || true
+          existing=$(gh issue list --label model-review --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            # Last review was never closed: comment instead of piling up issues.
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh issue create --title "$title" --label model-review --body-file body.md
+          fi
