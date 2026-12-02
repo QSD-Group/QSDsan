@@ -6,7 +6,12 @@ same code runs locally, on Render, and in the readthedocs build.
 import os
 
 # --- Models ---
-GEN_MODEL = os.getenv("CHATBOT_GEN_MODEL", "claude-haiku-4-5-20251001")
+GEN_MODEL = os.getenv("CHATBOT_GEN_MODEL", "claude-haiku-5-5")
+# Haiku 5.5 thinks by default, which eats the output budget and truncates answers.
+# A non-empty value sends output_config effort=<value> and disables thinking; set it
+# to "" when CHATBOT_GEN_MODEL is a model without these settings (e.g. Haiku 4.5).
+GEN_EFFORT = os.getenv("CHATBOT_GEN_EFFORT", "low")
+GEN_MAX_TOKENS = int(os.getenv("CHATBOT_GEN_MAX_TOKENS", "2048"))
 EMBED_MODEL = os.getenv("CHATBOT_EMBED_MODEL", "voyage-4-lite")
 
 # --- Retrieval ---

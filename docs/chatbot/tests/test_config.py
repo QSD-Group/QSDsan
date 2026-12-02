@@ -3,7 +3,7 @@ import importlib
 
 def test_defaults_present():
     config = importlib.import_module("config")
-    assert config.GEN_MODEL == "claude-haiku-4-5-20251001"
+    assert config.GEN_MODEL == "claude-haiku-5-5"
     assert config.EMBED_MODEL == "voyage-4-lite"
     assert config.TOP_K == 6
     assert 0.0 < config.SIMILARITY_THRESHOLD < 1.0

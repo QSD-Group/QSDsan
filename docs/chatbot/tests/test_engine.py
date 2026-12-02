@@ -50,7 +50,7 @@ def test_grounded_answer_returns_citations():
         claude_client=claude,
         top_k=2,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     assert "WasteStream" in out["answer"]
     assert out["citations"]
@@ -67,7 +67,7 @@ def test_low_similarity_refuses_without_calling_claude():
         claude_client=claude,
         top_k=2,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     assert claude.received is None  # Claude never invoked
     assert "couldn't find this" in out["answer"]
@@ -83,7 +83,7 @@ def test_system_prompt_is_cached():
         claude_client=claude,
         top_k=1,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     system = claude.received["system"]
     assert isinstance(system, list)
@@ -99,7 +99,7 @@ def test_code_block_gets_disclaimer_appended():
         claude_client=claude,
         top_k=1,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     assert "Draft from the docs" in out["answer"]
 
@@ -113,7 +113,7 @@ def test_answer_without_explicit_citation_falls_back_to_all_retrieved():
         claude_client=claude,
         top_k=2,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     # No [n] markers in the answer -> surface all retrieved as citations.
     assert len(out["citations"]) == 2
@@ -128,7 +128,7 @@ def test_citations_are_bounded_and_subset_only():
         claude_client=claude,
         top_k=2,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     # Only the cited, in-range excerpt [2] is surfaced; [5] (out of range) is dropped.
     assert [c["n"] for c in out["citations"]] == [2]
@@ -146,7 +146,7 @@ def test_exposan_catalog_question_returns_pointer_without_calling_claude():
         claude_client=claude,
         top_k=2,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     assert claude.received is None  # Claude never invoked
     assert "github.com/QSD-Group/EXPOsan" in out["answer"]
@@ -163,7 +163,7 @@ def test_smalltalk_returns_greeting_without_calling_claude():
         claude_client=claude,
         top_k=2,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     assert claude.received is None  # Claude never invoked
     assert "QSDsan documentation assistant" in out["answer"]
@@ -180,7 +180,7 @@ def test_empty_model_answer_refuses():
         claude_client=claude,
         top_k=2,
         threshold=0.5,
-        gen_model="claude-haiku-4-5-20251001",
+        gen_model="claude-haiku-5-5",
     )
     assert "couldn't find this" in out["answer"]
     assert out["citations"] == []

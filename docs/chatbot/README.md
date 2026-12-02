@@ -64,7 +64,9 @@ acceptable for internal use.
 ## Configuration
 
 All knobs live in `config.py` and read from env vars: `CHATBOT_GEN_MODEL`
-(default Haiku 4.5; set to `claude-sonnet-4-6` to switch), `CHATBOT_TOP_K`,
+(default Haiku 5.5; set to `claude-sonnet-4-6` to switch), `CHATBOT_GEN_EFFORT`
+(default `low`, which also disables thinking; set to empty for models that do not
+support it, e.g. Haiku 4.5), `CHATBOT_GEN_MAX_TOKENS` (default 2048), `CHATBOT_TOP_K`,
 `CHATBOT_SIMILARITY_THRESHOLD`, `CHATBOT_INDEX_URL`.
 
 ## Secrets

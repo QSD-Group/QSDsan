@@ -133,8 +133,10 @@ Behavior lives in `docs/chatbot/prompts.py` and `engine.py`.
   on the Render endpoint. (Optional future: `voyage-code-3` for code chunks —
   better code retrieval — gated behind `config.EMBED_MODEL`; weigh the
   complexity of mixing models within one index first.)
-- **Generation model:** start on Claude Haiku 4.5 (cheap/fast) with prompt
-  caching; config-switchable to Sonnet.
+- **Generation model:** Claude Haiku 5.5 (cheap/fast) with thinking disabled and
+  effort `low` (its default thinking truncated answers at the token cap), plus prompt
+  caching; config-switchable via `CHATBOT_GEN_MODEL` (set `CHATBOT_GEN_EFFORT=""` for
+  models without these settings, e.g. Haiku 4.5).
 - **Endpoint host:** Render (free tier fine; ~30-60s cold start after idle is
   acceptable for internal use).
 - **Secrets** (`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`) live only in Render +

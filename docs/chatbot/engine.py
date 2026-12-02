@@ -5,6 +5,7 @@ whole contract is testable without network.
 """
 import re
 
+import config
 import prompts
 import retrieval
 
@@ -48,9 +49,16 @@ def answer_question(
     retrieved = [record for record, _score in hits]
     user_prompt = prompts.build_user_prompt(question, retrieved)
 
+    kwargs = {}
+    if config.GEN_EFFORT:
+        # Sent via extra_body so it works on older anthropic SDKs too.
+        kwargs["extra_body"] = {
+            "output_config": {"effort": config.GEN_EFFORT},
+            "thinking": {"type": "disabled"},
+        }
     resp = claude_client.messages.create(
         model=gen_model,
-        max_tokens=1024,
+        max_tokens=config.GEN_MAX_TOKENS,
         system=[
             {
                 "type": "text",
@@ -59,6 +67,7 @@ def answer_question(
             }
         ],
         messages=[{"role": "user", "content": user_prompt}],
+        **kwargs,
     )
     answer = "".join(
         block.text for block in resp.content if getattr(block, "type", None) == "text"
