@@ -36,8 +36,9 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-    "thermosteam>=0.55.6",
+    "thermosteam>=0.55.7",
     "biosteam>=2.55.6",
+    "hensmith>=0.2.0",
     "SALib>=1.4.5",
     "seaborn",
     "sympy>=1.8",
