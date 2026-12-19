@@ -24,6 +24,7 @@ dynamic-capable `Pump` wrapper; this module holds the WWT-specific `WWTpump`/
 `SludgePump` built on top of it.
 '''
 
+import functools
 import qsdsan as qs
 from math import pi, ceil
 from biosteam.units.design_tools.mechanical import (
@@ -269,13 +270,14 @@ class WWTpump(SanUnit):
             GPM = capacity_factor * Q_mgd * 1e6 / 24 / 60
             if GPM == 0:
                 N = 0
+                GPMi = 0.
             else:
                 N = 1 # number of buildings
                 GPMi = GPM
                 while GPMi > 80000:
                     N += 1
                     GPMi = GPM / N
-            PBA = N * (0.0284*GPM+640) # pump building area, [ft2]
+            PBA = N * (0.0284*GPMi+640) # pump building area, [ft2]
             C[f'{start}ump building'] = PBA * self.building_unit_cost
 
         self.power_utility.consumption = self.BHP/self.motor_efficiency * _hp_to_kW
@@ -283,12 +285,13 @@ class WWTpump(SanUnit):
 
     # Generic algorithms that will be called by all design functions
     def _design_generic(self, Q_mgd, N_pump=None, L_s=0., L_d=0., H_ts=0., H_p=0.):
-        self.Q_mgd = Q_mgd
+        Q_mgd_val = self.Q_mgd if Q_mgd is None else Q_mgd
         self._H_ts = H_ts or self.H_ts
         self._H_p = H_p or self.H_p
         N_pump = N_pump or self.N_pump
 
-        v, C, Q_cfs = self.v, self.C, self.Q_cfs # [ft/s], -, [ft3/s]
+        v, C = self.v, self.C # [ft/s], -
+        Q_cfs = Q_mgd_val*1e6/24/60/60/_ft3_to_gal # [ft3/s]
 
         ### Suction side ###
         # Suction pipe (permeate header) dimensions
@@ -348,7 +351,7 @@ class WWTpump(SanUnit):
             this will overwrite the default values.
         '''
         add_inputs = self.add_inputs
-        Q_mgd = Q_mgd or self.Q_mgd
+        Q_mgd = self.Q_mgd if Q_mgd is None else Q_mgd
         N_pump = N_pump or add_inputs[0]
         D = D or add_inputs[1]
         TMP = TMP or add_inputs[2]
@@ -393,7 +396,7 @@ class WWTpump(SanUnit):
             Additional attribute values to set (e.g., `L_s`, `H_ts`),
             this will overwrite the default values.
         '''
-        Q_mgd = Q_mgd or self.Q_mgd
+        Q_mgd = self.Q_mgd if Q_mgd is None else Q_mgd
         N_pump = N_pump or self.add_inputs[0]
 
         val_dct = dict(
@@ -431,7 +434,7 @@ class WWTpump(SanUnit):
             this will overwrite the default values.
         '''
         add_inputs = self.add_inputs
-        Q_mgd = Q_mgd or self.Q_mgd
+        Q_mgd = self.Q_mgd if Q_mgd is None else Q_mgd
         N_pump = N_pump or add_inputs[0]
         D = D or add_inputs[1]
 
@@ -469,7 +472,7 @@ class WWTpump(SanUnit):
             Additional attribute values to set (e.g., `L_s`, `H_ts`),
             this will overwrite the default values.
         '''
-        Q_mgd = Q_mgd or self.Q_mgd
+        Q_mgd = self.Q_mgd if Q_mgd is None else Q_mgd
         L = L or self.add_inputs[0]
 
         val_dct = dict(
@@ -510,7 +513,7 @@ class WWTpump(SanUnit):
             this will overwrite the default values.
         '''
         add_inputs = self.add_inputs
-        Q_mgd = Q_mgd or self.Q_mgd
+        Q_mgd = self.Q_mgd if Q_mgd is None else Q_mgd
         N_pump = N_pump or add_inputs[0]
         d = d or add_inputs[1]
         D = D or add_inputs[2]
@@ -550,7 +553,7 @@ class WWTpump(SanUnit):
             this will overwrite the default values.
         '''
         add_inputs = self.add_inputs
-        Q_mgd = Q_mgd or self.Q_mgd
+        Q_mgd = self.Q_mgd if Q_mgd is None else Q_mgd
         N_pump = N_pump or add_inputs[0]
         D = D or add_inputs[1]
 
@@ -582,7 +585,7 @@ class WWTpump(SanUnit):
             Additional attribute values to set (e.g., `L_s`, `H_ts`),
             this will overwrite the default values.
         '''
-        Q_mgd = Q_mgd or self.Q_mgd
+        Q_mgd = self.Q_mgd if Q_mgd is None else Q_mgd
         N_pump = N_pump or 1
 
         val_dct = dict(
@@ -619,7 +622,7 @@ class WWTpump(SanUnit):
             Additional attribute values to set (e.g., `L_s`, `H_ts`),
             this will overwrite the default values.
         '''
-        if not Q_mgd:
+        if Q_mgd is None:
             V_CHEM = self.ins[0].F_vol * 24 * 7 * 2 # for two weeks of storage, [m3]
             Q_CHEM_mgd = self.Q_mgd
         else:
@@ -680,7 +683,7 @@ class WWTpump(SanUnit):
         [float] Volumetric flow rate in million gallon per day, [mgd].
         Will use total volumetric flow through the unit if not provided.
         '''
-        if self._Q_mgd:
+        if self._Q_mgd is not None:
             return self._Q_mgd
         return self.F_vol_in*_m3_to_gal*24/1e6
     @Q_mgd.setter
@@ -804,7 +807,7 @@ class WWTpump(SanUnit):
     @property
     def building_unit_cost(self):
         '''[float] Unit cost of the pump building, [USD/ft2].'''
-        return self._building_unit_cost if self.include_cost else 0.
+        return self._building_unit_cost if self.include_building_cost else 0.
     @building_unit_cost.setter
     def building_unit_cost(self, i):
         self._building_unit_cost = i
@@ -895,6 +898,10 @@ class SludgePump(Pump, WWTpump):
         # Keep BioSTEAM's generic Pump costing/power model (rather than
         # WWTpump's WWTP-scale empirical cost/power formula, which MRO would
         # otherwise pick up since `Pump` itself doesn't define `_cost`).
+        if 'Type' not in self.design_results:
+            self.baseline_purchase_costs.clear()
+            self.power_utility.empty()
+            return
         Pump._cost(self)
 
     def design_sludge(self, Q_mgd=None, N_pump=None, **kwargs):
@@ -910,7 +917,7 @@ class SludgePump(Pump, WWTpump):
 
 def wwtpump(ID, ins=(), prefix='', pump_type='', Q_mgd=None, add_inputs=(),
             capacity_factor=1., include_pump_cost=True, include_building_cost=False,
-            include_OM_cost=False, F_BM=F_BM_pump, lifetime=default_equipment_lifetime,
+            include_OM_cost=False, F_BM=default_F_BM, lifetime=default_equipment_lifetime,
             **kwargs):
     '''
     Handy decorator to add a :class:`~.WWTpump` as an attribute of
@@ -939,16 +946,22 @@ def wwtpump(ID, ins=(), prefix='', pump_type='', Q_mgd=None, add_inputs=(),
 def add_pump(cls, ID, ins, prefix, pump_type, Q_mgd, add_inputs,
              capacity_factor, include_pump_cost, include_building_cost,
              include_OM_cost, F_BM, lifetime, **kwargs):
-    if getattr(cls, 'system', None):
-        if not qs.main_flowsheet is cls.system.flowsheet:
-            qs.main_flowsheet.set_flowsheet(cls.system.flowsheet)
-    pump = WWTpump(
-        ID, ins=ins,
-        prefix=prefix, pump_type=pump_type, Q_mgd=Q_mgd, add_inputs=add_inputs,
-        capacity_factor=capacity_factor,
-        include_pump_cost=include_pump_cost,
-        include_building_cost=include_building_cost,
-        include_OM_cost=include_OM_cost,
-        F_BM=F_BM, lifetime=lifetime, **kwargs)
-    setattr(cls, f'{ID}_pump', pump)
+    orig_init = cls.__init__
+    @functools.wraps(orig_init)
+    def __init__(self, *args, **init_kwargs):
+        orig_init(self, *args, **init_kwargs)
+        if getattr(self, 'system', None):
+            if not qs.main_flowsheet is self.system.flowsheet:
+                qs.main_flowsheet.set_flowsheet(self.system.flowsheet)
+        pump_ID = f'{self.ID}_{ID}' if self.ID else ID
+        pump = WWTpump(
+            pump_ID, ins=ins,
+            prefix=prefix, pump_type=pump_type, Q_mgd=Q_mgd, add_inputs=add_inputs,
+            capacity_factor=capacity_factor,
+            include_pump_cost=include_pump_cost,
+            include_building_cost=include_building_cost,
+            include_OM_cost=include_OM_cost,
+            F_BM=F_BM, lifetime=lifetime, **kwargs)
+        setattr(self, f'{ID}_pump', pump)
+    cls.__init__ = __init__
     return cls

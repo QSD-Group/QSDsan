@@ -118,7 +118,7 @@ class SludgePasteurization(SanUnit):
     >>> sys = System('sys', path=(SP,))
     >>> sys.simulate()
     >>> round(SP.design_results['Steel'], 1)  # kg
-    417.7
+    41.8
 
     See the EXPOsan `reclaimer systems <https://github.com/QSD-Group/EXPOsan/blob/main/exposan/reclaimer/systems.py>`_
     for use in a complete system.
@@ -215,7 +215,7 @@ class SludgePasteurization(SanUnit):
         wasted.mass = used.mass * (1-self.biogas_eff)
         used.mass -= wasted.mass
 
-        if self.if_combustion:
+        if self.if_biogas and self.if_combustion:
             rxns = []
             for component in self.components:
                 try:
@@ -238,8 +238,14 @@ class SludgePasteurization(SanUnit):
         M_dm = sludge.F_mass - M_w  # kg/hr
         # total amount of water to be evaporated to reach target dry matter content
         target_mc = self.target_MC
-        treated_sludge.imass['H2O'] = M_w_sludge = M_dm / (1 - target_mc) - M_dm
-        M_we = M_w - M_w_sludge  # kg/hr
+        M_w_target = M_dm * target_mc / (1 - target_mc)
+        if M_w < M_w_target:
+            M_w_sludge = M_w
+            M_we = 0.
+        else:
+            M_w_sludge = M_w_target
+            M_we = M_w - M_w_sludge  # kg/hr
+        treated_sludge.imass['H2O'] = M_w_sludge
 
         # Overall heat required for pasteurization
         temp_diff = self.temp_pasteurization - self.sludge_temp
@@ -249,16 +255,17 @@ class SludgePasteurization(SanUnit):
 
         lhv_methane = self.lhv_methane
         lhv_lpg = self.lhv_lpg
+        lpg.empty()
         if self.if_biogas:
-            methane_kg_reqd = Q_tot / lhv_methane # kg-CH4/hr = (MJ/hr)/(MJ/kg-CH4)
-            if biogas.imass['CH4'] >= methane_kg_reqd:
-                lpg.empty()
-            else: # extra biogas, converted to LPG-equivalent
-                lpg_Q_d = (methane_kg_reqd-biogas.imass['CH4'])*lhv_methane #MJ/hr = (kg-CH4/hr)*(MJ/kg-CH4)
-                lpg.imass['LPG'] = lpg_Q_d / lhv_lpg # kg-LPG/hr = (MJ/hr)/(MJ/kg-LPG)
+            eff_frac = (1 - self.biogas_loss) * self.biogas_eff
+            delivered_Q = biogas.imass['CH4'] * eff_frac * lhv_methane # MJ/hr
+            if delivered_Q < Q_tot:
+                lpg_Q_d = max(0., Q_tot - delivered_Q) # MJ/hr
+                lpg.imass['LPG'] = lpg_Q_d / lhv_lpg # kg-LPG/hr
         else:
-            lpg.imass['LPG'] = Q_tot / lhv_lpg # kg-LPG/hr = (MJ/hr)/(MJ/kg-LPG)
+            lpg.imass['LPG'] = max(0., Q_tot / lhv_lpg) # kg-LPG/hr
             for biogas_stream in (used, lost, wasted): biogas_stream.empty()
+            air.empty()
 
 
     def _design(self):
@@ -273,8 +280,8 @@ class SludgePasteurization(SanUnit):
             factor = (self.user_scale_up ** self.exponent_scale)
             service_factor = 0.1 if self.if_sludge_service else 1
             lumped_factor = factor * service_factor
-            for key, val in design.items():
-                design[key] = val * lumped_factor
+            for c in constr:
+                c.quantity *= lumped_factor
             self.add_construction(add_cost=False)
         else: design.clear()
         
@@ -282,8 +289,15 @@ class SludgePasteurization(SanUnit):
     def _cost(self):
         C = self.baseline_purchase_costs
         D = self.design_results
-        C['Stainless steel'] = self.stainless_steel_cost * D['StainlessSteel']
-        C['Steel'] = self.steel_cost * D['Steel']
+        #!!! Exponential scaling isn't use in other systems
+        factor = (self.user_scale_up ** self.exponent_scale)
+        service_factor = 0.1 if self.if_sludge_service else 1
+        lumped_factor = factor * service_factor
+
+        C['Stainless steel'] = self.stainless_steel_cost * D.get(
+            'StainlessSteel', self.heat_exchanger_hydronic_stainless * lumped_factor)
+        C['Steel'] = self.steel_cost * D.get(
+            'Steel', self.heat_exchanger_hydronic_steel * lumped_factor)
         C['Misc. parts'] = (
             self.hhx_stack +
             self.hhx_stack_thermocouple +
@@ -301,11 +315,6 @@ class SludgePasteurization(SanUnit):
             self.hhx_hot_water_tank +
             self.hhx_overflow_tank
             )
-
-        #!!! Exponential scaling isn't use in other systems
-        factor = (self.user_scale_up ** self.exponent_scale)
-        service_factor = 0.1 if self.if_sludge_service else 1
-        lumped_factor = factor * service_factor
 
         ratio = self.price_ratio
         for equipment, cost in C.items(): 
