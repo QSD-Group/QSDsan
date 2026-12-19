@@ -248,7 +248,7 @@ class ActivatedSludgeProcess(SanUnit):
         S_0 = inf.COD # influent substrate concentration
         cmps = self.components
         X_i0 = self.X_i0
-        if not X_i0:
+        if X_i0 is None:
             try:
                 inf_iconc = inf.iconc['inert_biomass']
             except AttributeError: # group not defined
@@ -267,12 +267,22 @@ class ActivatedSludgeProcess(SanUnit):
 
         # Maximum washout solids retention time, [d]
         # (i.e., SRT below which washout occurs, Figure 3.3/eq. 3.26 when S0>>K)
-        SRT_min = 1/(Y*q_hat-b)
-        SRT = round(SRT_min*SF) # [d]
+        net_growth = Y*q_hat - b
+        if net_growth <= 0:
+            raise ValueError(
+                f'Net biomass growth rate (`Y*q_hat - b` = {net_growth}) must be positive.'
+            )
+        SRT_min = 1/net_growth
+        SRT = self._SRT = round(SRT_min*SF) # [d]
 
         # Steady state substrate concentration in the reactor, [mg/L]
         # eq. 5.39 (S=Se, effluent substrate conc.)
-        S = K*((1+b*SRT)/(SRT*(Y*q_hat-b)-1))
+        srt_denom = SRT*net_growth - 1
+        if srt_denom <= 0:
+            raise ValueError(
+                f'Selected `SRT` ({SRT} d) must exceed `SRT_min` ({SRT_min:.3g} d).'
+            )
+        S = K*((1+b*SRT)/srt_denom)
 
         # Hydraulic retention time, [d], eq. 5.47
         HRT = self._HRT = SRT/X_v*(X_i0+Y*(S_0-S)*(1+(1-f_d)*b*SRT)/(1+b*SRT))
@@ -315,9 +325,13 @@ class ActivatedSludgeProcess(SanUnit):
 
         # Non-particulate components
         substrates = cmps.substrates
-        S_conc = eff.iconc['substrates'] * S/S_0
-        eff_dct = dict.fromkeys(cmps.IDs, 0)
-        eff_dct.pop('H2O')
+        S_conc = eff.iconc['substrates'] * (S/S_0 if S_0 else 0.)
+        solid_IDs = {cmp.ID for cmp in cmps.solids}
+        eff_dct = {
+            cmp.ID: inf.iconc[cmp.ID]
+            for cmp in cmps
+            if cmp.ID != 'H2O' and cmp.ID not in solid_IDs
+        }
         if len(substrates) > 1:
             eff_dct.update({cmp.ID: conc for cmp, conc in zip(substrates, S_conc)})
         else: # Only one component in `substrates`
@@ -361,12 +375,15 @@ class ActivatedSludgeProcess(SanUnit):
         was.imass[X_i_IDs] = inf.imass[X_i_IDs]
         ras = self._ras
         ras.copy_like(was)
-        ras.mass *= Q_ras/Q_was
+        if Q_was:
+            ras.mass *= Q_ras/Q_was
+        else:
+            ras.empty()
 
         air.empty()
         emission.empty()
         air.imass['O2'] = auom('mg/d').convert(O2_uptake, 'kg/hr')
-        emission.imass['N2'] = air.imass['N2'] = air.imol['O2']/0.21*0.79
+        emission.imol['N2'] = air.imol['N2'] = air.imol['O2']/0.21*0.79
 
         eff.T = was.T = emission.T = self.T
 
@@ -403,7 +420,8 @@ class ActivatedSludgeProcess(SanUnit):
         D_tank = D['Aeration tank depth'] = self.D_tank
         A_tank = W_tank * D_tank
         L_tank = V_tank / A_tank
-        while L_tank > 30:
+        L_tank_max = auom('m').convert(30, 'ft')
+        while L_tank > L_tank_max:
             N_train += 1
             V_tank = V_tot / N_train
             L_tank = V_tank / A_tank
@@ -414,8 +432,8 @@ class ActivatedSludgeProcess(SanUnit):
 
         # Clarifier
         Q, Q_ras, X_v, SLR = self.Q, self.Q_ras, self.X_v, self.SLR
-        X_mass = (Q+Q_ras)*X_v
-        X_mass = auom('mg').convert(X_mass, 'lb')
+        X_mass = (Q+Q_ras)*X_v # (m3/d) * (mg/L) = g/d
+        X_mass = auom('g').convert(X_mass, 'lb')
         A_clarifier = D['Clarifier area'] = self._A_clarifier = X_mass/SLR/N_train
 
         # Blower and gas piping,
@@ -424,7 +442,7 @@ class ActivatedSludgeProcess(SanUnit):
         air_cfm = auom('m3/hr').convert(self.ins[1].F_vol, 'cfm')
         blower, piping = self.equipment
         blower.N_reactor = piping.N_reactor = N_train
-        blower.gas_demand_per_reactor = piping.gas_demand_per_reactor = air_cfm
+        blower.gas_demand_per_reactor = piping.gas_demand_per_reactor = air_cfm / N_train
         self.add_equipment_design()
 
         # Concrete, modified from the MATLAB CAS codes to be consistent with
@@ -502,10 +520,10 @@ class ActivatedSludgeProcess(SanUnit):
                 p = getattr(self, f'{i}_pump')
                 setattr(p, 'add_inputs', inputs_dct[i])
             else:
-                ID = f'{ID}_{i}'
-                capacity_factor=2. if i=='inf' else ras.F_vol/inf.F_vol
+                pump_ID = f'{ID}_{i}'
+                capacity_factor=2. if i=='inf' else (ras.F_vol/inf.F_vol if inf.F_vol else 0.)
                 pump = WWTpump(
-                    ID=ID, ins=ins_dct[i], pump_type=type_dct[i],
+                    ID=pump_ID, ins=ins_dct[i], pump_type=type_dct[i],
                     Q_mgd=None, add_inputs=inputs_dct[i],
                     capacity_factor=capacity_factor,
                     include_pump_cost=True,
@@ -588,9 +606,14 @@ class ActivatedSludgeProcess(SanUnit):
         self._N_train = i
 
     @property
+    def SRT(self):
+        '''[float] Solids retention time, [d].'''
+        return self._SRT
+
+    @property
     def R(self):
         '''[float] Sludge recycle ratio.'''
-        return self.X_v*(1-self.HRT/self.SRT)/(self.Xw-self.X_v) # eq. 6.14a
+        return self.X_v*(1-self.HRT/self.SRT)/(self.X_w-self.X_v) # eq. 6.14a
 
     @property
     def HRT(self):

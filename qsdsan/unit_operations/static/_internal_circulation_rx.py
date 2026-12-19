@@ -169,13 +169,14 @@ class InternalCirculationRx(MixTank):
         ID = self.ID
         self._inf = self.ins[0].copy(f'{ID}_inf')
         self._gas = self.outs[0].copy(f'{ID}_gas')
+        self._xcmp = xcmp = getattr(self.components, biomass_ID)
         self.method = method
         self.OLRall = OLRall
         self.Y_biogas = Y_biogas
         self.Y_biomass = Y_biomass
         self.biodegradability = biodegradability
         self.V_wf = V_wf or _get_tank_default(type(self), 'V_wf')
-        self.vessel_type = 'IC'
+        self.vessel_type = vessel_type
         self.vessel_material = vessel_material
         self.kW_per_m3 = kW_per_m3
         self.T = T
@@ -185,9 +186,7 @@ class InternalCirculationRx(MixTank):
         hx_out = Stream(f'{ID}_hx_out')
         # Add '.' in ID for auxiliary units
         self.heat_exchanger = HXutility(ID=f'.{ID}_hx', ins=hx_in, outs=hx_out, T=T)
-        self._refresh_rxns()
         # Conversion will be adjusted in the _run function
-        self._xcmp = xcmp = getattr(self.components, biomass_ID)
         self._decay_rxn = xcmp.get_combustion_reaction(conversion=0.)
         eff = self.outs[1].proxy(f'{ID}_eff')
         sludge = self.outs[2].proxy(f'{ID}_sludge')
@@ -195,17 +194,25 @@ class InternalCirculationRx(MixTank):
         self.sludge_pump = Pump(f'.{ID}_sludge_pump', ins=sludge, init_with=init_with)
 
         for k, v in kwargs.items(): setattr(self, k, v)
+        self._refresh_rxns()
 
 
     def _refresh_rxns(self, Y_biogas=None, Y_biomass=None):
-        Y_biogas = Y_biogas if Y_biogas else self.Y_biogas
-        Y_biomass = Y_biomass if Y_biomass else self.Y_biomass
+        Y_biogas = self.Y_biogas if Y_biogas is None else Y_biogas
+        Y_biomass = self.Y_biomass if Y_biomass is None else Y_biomass
         xcmp_ID = self._xcmp.ID
-        self._biogas_rxns = get_digestion_rxns(self.ins[0], self.biodegradability,
-                                               Y_biogas, 0., xcmp_ID)
-        self._growth_rxns = get_digestion_rxns(self.ins[0], self.biodegradability,
-                                               0., Y_biomass, xcmp_ID)
-        self._i_rm = self._biogas_rxns.X + self._growth_rxns.X
+        self._biogas_rxns = get_digestion_rxns(
+            self.components, Y_biogas, 0., xcmp_ID, self.biodegradability)
+        self._growth_rxns = get_digestion_rxns(
+            self.components, 0., Y_biomass, xcmp_ID, self.biodegradability)
+        if self._biogas_rxns and self._growth_rxns:
+            self._i_rm = self._biogas_rxns.X + self._growth_rxns.X
+        elif self._biogas_rxns:
+            self._i_rm = self._biogas_rxns.X.copy()
+        elif self._growth_rxns:
+            self._i_rm = self._growth_rxns.X.copy()
+        else:
+            self._i_rm = None
 
 
     def _run(self):
@@ -216,15 +223,17 @@ class InternalCirculationRx(MixTank):
         biogas.phase = 'g'
         biogas.empty()
 
-        inf.split_to(waste, eff, self.q_Qw)
         biogas_rxns = self.biogas_rxns
         growth_rxns = self.growth_rxns
 
-        growth_rxns(inf.mol)
-        biogas_rxns(inf.mol)
+        if growth_rxns:
+            growth_rxns(inf.mol)
+        if biogas_rxns:
+            biogas_rxns(inf.mol)
 
         degassing(inf, biogas)
         Se = compute_stream_COD(inf, 'kg/m3')
+        inf.split_to(waste, eff, self.q_Qw)
 
         Qi, Si, Xi, Qe, Y = self.Qi, self.Si, self.Xi, self.Qe, self.Y_biomass
         method = self.method.lower()
@@ -236,27 +245,23 @@ class InternalCirculationRx(MixTank):
         else:
             Xe = (Qi*Xi+Qi*(Si-Se)*Y)/(Qe+(Qi-Qe)*self.q_Xw)
             Xw = Xe * self.q_Xw
-            for rxns in (growth_rxns, biogas_rxns):
-                rxns(waste.mol)
-                rxns(eff.mol)
 
-        degassing(eff, biogas)
-        degassing(waste, biogas)
+        biomass_ID = self.biomass_ID
+        eff.imass[biomass_ID] = Xe*self.Qe
+        waste.imass[biomass_ID] = Xw*self.Qw
 
-        eff.imass['WWTsludge'] = Xe*self.Qe
-        waste.imass['WWTsludge'] = Xw*self.Qw
-
-        diff = sum(i.imol['WWTsludge'] for i in self.outs) - inf.imol['WWTsludge']
-        if diff >0:
+        total_bio = eff.imol[biomass_ID] + waste.imol[biomass_ID]
+        diff = sum(i.imol[biomass_ID] for i in self.outs) - inf.imol[biomass_ID]
+        if diff > 0 and total_bio > 0:
             decay_rxn = self.decay_rxn
-            decay_rxn._X = diff / inf.imol['WWTsludge']
+            decay_rxn._X = diff / total_bio
 
             for i in (eff, waste):
                 decay_rxn.force_reaction(i.mol)
                 i.imol['O2'] = max(0, i.imol['O2'])
                 degassing(i, biogas)
 
-        if self.T:
+        if self.T is not None:
             biogas.T = eff.T = waste.T = self.T
 
 
@@ -296,6 +301,8 @@ class InternalCirculationRx(MixTank):
         for result in results:
             Xb, Xe, Sb, Vb = result
             Vt = Vliq - Vb
+            if Vb <= 0 or Vt <= 0:
+                continue
             OLRt = Qe*Sb / Vt
             OLRb = Qi*Si / Vb
 
@@ -307,13 +314,13 @@ class InternalCirculationRx(MixTank):
                 ):
                 solutions.append(result)
 
-        if len(solutions) == 0 :
+        if len(solutions) == 0:
             raise DesignError('No feasible design found for the given parameters.')
-
-        elif len(solutions) >1: # find more than one solution
-            Xbs = [i[1] for i in solutions]
-            index = Xbs.index(min(Xbs)) # choose the one with lowest effluent biomass
-            return solutions[index]
+        if len(solutions) == 1:
+            return solutions[0]
+        Xes = [i[1] for i in solutions]
+        index = Xes.index(min(Xes)) # choose the one with lowest effluent biomass
+        return solutions[index]
 
 
     _units = {
@@ -343,7 +350,7 @@ class InternalCirculationRx(MixTank):
         hx.ins[0].copy_flow(ins0)
         hx.outs[0].copy_flow(ins0)
         hx.ins[0].T = ins0.T
-        hx.outs[0].T = self.T
+        hx.outs[0].T = ins0.T if self.T is None else self.T
         hx.ins[0].P = hx.outs[0].P = ins0.P
         hx.simulate_as_auxiliary_exchanger(ins=hx.ins, outs=hx.outs)
 
@@ -394,14 +401,16 @@ class InternalCirculationRx(MixTank):
             if not 0<=i<=1:
                 raise ValueError('`biodegradability` should be within [0, 1], '
                                  f'the input value {i} is outside the range.')
-            self._biodegradability = dict.fromkeys(self.chemicals.IDs, i)
+            self._biodegradability = dict.fromkeys(self.chemicals.IDs, float(i))
         else:
             for k, v in i.items():
                 if not 0<=v<=1:
                     raise ValueError('`biodegradability` should be within [0, 1], '
                                      f'the input value for chemical "{k}" is '
                                      'outside the range.')
-            self._biodegradability = dict.fromkeys(self.chemicals.IDs, i).update(i)
+            bd = dict.fromkeys(self.chemicals.IDs, 0.)
+            bd.update(i)
+            self._biodegradability = bd
         self._refresh_rxns()
 
     @property
@@ -540,9 +549,11 @@ class InternalCirculationRx(MixTank):
     def SRT(self):
         '''[float] Solid residence time [hr].'''
         if self.method == 'separate':
-            return (self.Xb*self.Vb+self.Xe*self.Vt)/(self.q_Qw*self.Xb+self.Fxt*self.Qe*self.Xe)
+            denom = self.Qw*self.Xw + self.Fxt*self.Qe*self.Xe
+            return (self.Xw*self.Vb + self.Xe*self.Vt) / denom if denom else 0.
 
-        return  self.Xe*self.Vliq / (self.q_Qw*self.q_Xw+self.Qe*self.Xe)
+        denom = self.Qw*self.Xw + self.Qe*self.Xe
+        return self.Xe*self.Vliq / denom if denom else 0.
 
     @property
     def biogas_rxns(self):
@@ -609,18 +620,18 @@ class InternalCirculationRx(MixTank):
 
     @property
     def Xi(self):
-        '''[float] Influent biomass (i.e., `WWTsludge`) concentration, [kg/m3].'''
-        return self.ins[0].imass['WWTsludge']/self.ins[0].F_vol
+        '''[float] Influent biomass (i.e., `biomass_ID`) concentration, [kg/m3].'''
+        return self.ins[0].imass[self.biomass_ID]/self.ins[0].F_vol
 
     @property
     def Xe(self):
-        '''[float] Effluent  biomass (i.e., `WWTsludge`) concentration, [kg/m3].'''
-        return self.outs[1].imass['WWTsludge']/self.outs[1].F_vol
+        '''[float] Effluent biomass (i.e., `biomass_ID`) concentration, [kg/m3].'''
+        return self.outs[1].imass[self.biomass_ID]/self.outs[1].F_vol
 
     @property
     def Xw(self):
-        '''[float] Waste flow biomass (i.e., `WWTsludge`) concentration, [kg/m3].'''
-        return self.outs[2].imass['WWTsludge']/self.outs[2].F_vol
+        '''[float] Waste flow biomass (i.e., `biomass_ID`) concentration, [kg/m3].'''
+        return self.outs[2].imass[self.biomass_ID]/self.outs[2].F_vol
 
     @property
     def organic_rm(self):

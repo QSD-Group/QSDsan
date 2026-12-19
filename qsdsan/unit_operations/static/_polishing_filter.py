@@ -147,7 +147,7 @@ class PolishingFilter(SanUnit):
     # Heat transfer coefficients, all in W/m2/°C
     H_wall = 0.7
     H_floor = 1.7
-    H_ceilling = 0.95
+    H_ceiling = 0.95
 
     # Costs
     excav_unit_cost = (8+0.3) / 27 # $/ft3, 27 is to convert from $/yd3
@@ -221,24 +221,36 @@ class PolishingFilter(SanUnit):
 
 
     def _refresh_rxns(self, X_decomp=None, X_growth=None):
-        X_decomp = X_decomp if X_decomp else self.X_decomp
-        X_growth = X_growth if X_growth else self.X_growth
+        X_decomp = self.X_decomp if X_decomp is None else X_decomp
+        X_growth = self.X_growth if X_growth is None else X_growth
         xcmp_ID = self._xcmp.ID
+        BD = self.biodegradability
 
         self._growth_rxns = growth_rxns = \
-            get_digestion_rxns(self.components, 0., X_growth, xcmp_ID)
+            get_digestion_rxns(self.components, 0., X_growth, xcmp_ID, BD)
         if self.filter_type == 'anaerobic':
-            self._decomp_rxns = get_digestion_rxns(self.components, X_decomp, 0., xcmp_ID)
+            self._decomp_rxns = get_digestion_rxns(
+                self.components, X_decomp, 0., xcmp_ID, BD)
         else: # aerobic
             decomp_rxns = []
             get = getattr
             chems = self.chemicals
-            for chem_ID in growth_rxns.reactants:
-                decomp_rxns.append(get(chems, chem_ID).get_combustion_reaction())
-            self._decomp_rxns = PRxn(decomp_rxns)
-            self._decomp_rxns.X *= X_decomp
+            if growth_rxns:
+                for chem_ID in growth_rxns.reactants:
+                    rxn = get(chems, chem_ID).get_combustion_reaction()
+                    bd = BD if isinstance(BD, (int, float)) else BD.get(chem_ID, 0.)
+                    rxn.X *= X_decomp * bd
+                    decomp_rxns.append(rxn)
+            self._decomp_rxns = PRxn(decomp_rxns) if decomp_rxns else []
 
-        self._i_rm = self._decomp_rxns.X + self._growth_rxns.X
+        if self._decomp_rxns and self._growth_rxns:
+            self._i_rm = self._decomp_rxns.X + self._growth_rxns.X
+        elif self._decomp_rxns:
+            self._i_rm = self._decomp_rxns.X.copy()
+        elif self._growth_rxns:
+            self._i_rm = self._growth_rxns.X.copy()
+        else:
+            self._i_rm = None
 
 
     def _run(self):
@@ -253,8 +265,10 @@ class PolishingFilter(SanUnit):
         inf.mix_from((raw, recycled))
         self._inf_raw.copy_like(inf) # this stream will be preserved (i.e., no reaction)
 
-        self.growth_rxns(inf.mol)
-        self.decomp_rxns.force_reaction(inf.mol)
+        if self.growth_rxns:
+            self.growth_rxns(inf.mol)
+        if self.decomp_rxns:
+            self.decomp_rxns.force_reaction(inf.mol)
         biogas.phase = air_in.phase = air_out.phase = 'g'
         if self.filter_type == 'aerobic' and inf.imol['O2'] < 0:
             O2 = -inf.imol['O2']
@@ -267,11 +281,13 @@ class PolishingFilter(SanUnit):
         # tmo.separations.split(inf, eff, waste, self._isplit.data)
 
         solids_conc = self._solids_conc
-        m_solids = waste.imass[self.solids].sum()
-        if m_solids/waste.F_vol <= solids_conc:
-            diff = waste.ivol['Water'] - m_solids/solids_conc
-            waste.ivol['Water'] = m_solids/solids_conc
-            eff.ivol['Water'] += diff
+        if solids_conc > 0 and waste.F_vol > 0:
+            m_solids = waste.imass[self.solids].sum()
+            if m_solids/waste.F_vol <= solids_conc:
+                target_water = m_solids/solids_conc
+                diff = waste.ivol['Water'] - target_water
+                waste.ivol['Water'] = target_water
+                eff.ivol['Water'] += diff
 
         if self.filter_type == 'anaerobic':
             degassing(eff, biogas)
@@ -316,7 +332,7 @@ class PolishingFilter(SanUnit):
         # 950 is density of LDPE (930-970), [kg/m3] (not used)
         # M_LDPE_kg = 0.5 * (1-0.9) * 925 * V_m (not used)
         # M_HDPE_kg = 0.5 * (1-0.9) * 950 * V_m (not used)
-        D['Packing LDPE'] = D['Packing HDPE'] = 0.05 * V
+        D['Packing LDPE'] = D['Packing HDPE'] = 0.05 * V * _ft3_to_m3
 
         ### Degassing ###
         D['Degassing membrane'] = self.N_degasser
@@ -332,20 +348,20 @@ class PolishingFilter(SanUnit):
 
         V, A = get_V(N), get_A(N)
         d = _A_to_d(A)
-        D = V / d # D is depth
+        D = V / A # D is depth
 
         # Check if more than one filter is needed
         while d > self.d_max:
             N += 1
             V, A = get_V(N), get_A(N)
             d = _A_to_d(A)
-            D = V / d
+            D = V / A
 
         self._OLR = ((Q/N)*compute_stream_COD(inf, 'kg/m3')) / V
         V_ft3 = V / _ft3_to_m3 * N
         d_ft = d / _ft_to_m
         D_ft = D / _ft_to_m
-        self._N_filter, self._d, self._D = N, d, D_ft
+        self._N_filter, self._d, self._D = N, d_ft, D_ft
 
         # Volume of wall/slab concrete, [ft3]
         # Slab: 1 ft floor slab + t_slab top slab, both circular cross-section
@@ -404,7 +420,7 @@ class PolishingFilter(SanUnit):
         V_ft3 = V / _ft3_to_m3 * N
         d_ft = d / _ft_to_m
         D_ft = D / _ft_to_m
-        self._N_filter, self._d, self._D = N, d, D_ft
+        self._N_filter, self._d, self._D = N, d_ft, D_ft
 
         ### Concrete ###
         # Anaerobic filter uses thinner wall and slab than aerobic (ref [1])
@@ -448,10 +464,10 @@ class PolishingFilter(SanUnit):
                 p = getattr(self, f'{i}_pump')
                 setattr(p, 'add_inputs', inputs_dct[i])
             else:
-                ID = f'{ID}_{i}'
+                pump_ID = f'{ID}_{i}'
                 capacity_factor=1. if i!='recir' else self.recir_ratio
                 pump = WWTpump(
-                    ID=ID, ins=ins_dct[i], pump_type=type_dct[i],
+                    ID=pump_ID, ins=ins_dct[i], pump_type=type_dct[i],
                     Q_mgd=None, add_inputs=inputs_dct[i],
                     capacity_factor=capacity_factor,
                     include_pump_cost=True,
@@ -528,7 +544,7 @@ class PolishingFilter(SanUnit):
         hx_ins0.copy_flow(inf)
         hx_outs0.copy_flow(inf)
         hx_ins0.T = inf.T
-        hx_outs0.T = T
+        hx_outs0.T = inf.T if T is None else T
         hx.H = hx_outs0.H + loss # stream heating and heat loss
         hx.simulate_as_auxiliary_exchanger(ins=hx.ins, outs=hx.outs)
 
@@ -674,7 +690,7 @@ class PolishingFilter(SanUnit):
             if self.filter_type=='aerobic':
                 warn('No degassing membrane needed for when `filter_type` is "aerobic".')
                 return 0
-            return ceil(self.Q_cmd/24/30) # assume each can hand 30 m3/d of influent
+            return ceil(self.Q_cmd/30) # assume each can handle 30 m3/d of influent
         return 0
 
     @property
@@ -707,7 +723,7 @@ class PolishingFilter(SanUnit):
         recirculation pump. Falls back to the ratio of actual inlet flows if not yet
         set by design.
         '''
-        return self._recir_ratio or self.ins[1].F_vol/self.ins[0].F_vol
+        return self._recir_ratio or (self.ins[1].F_vol/self.ins[0].F_vol if self.ins[0].F_vol else 0.)
     @recir_ratio.setter
     def recir_ratio(self, i):
         self._recir_ratio = float(i)
@@ -727,11 +743,11 @@ class PolishingFilter(SanUnit):
         return self._biodegradability
     @biodegradability.setter
     def biodegradability(self, i):
-        if isinstance(i, float):
+        if isinstance(i, (int, float)) and not isinstance(i, bool):
             if not 0<=i<=1:
                 raise ValueError('`biodegradability` should be within [0, 1], '
                                  f'the input value {i} is outside the range.')
-            self._biodegradability = i
+            self._biodegradability = float(i)
             return
 
         for k, v in i.items():
