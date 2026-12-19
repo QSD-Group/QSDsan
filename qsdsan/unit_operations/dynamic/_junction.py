@@ -113,8 +113,9 @@ class Junction(SanUnit):
                 newRYn[idx_down] = -newRXn[idx_up]
                 RXnew.append(newRXn)
                 RYnew.append(newRYn)
-        RX = np.concatenate((RX, np.array(RXnew)))
-        RY = np.concatenate((RY, np.array(RYnew)))
+        if RXnew:
+            RX = np.concatenate((RX, np.array(RXnew)))
+            RY = np.concatenate((RY, np.array(RYnew)))
 
         # Check if all upstream components are converted
         RXsum = RX.sum(axis=0)
@@ -128,10 +129,10 @@ class Junction(SanUnit):
         
     def _compile_reactions(self):
         def reactions(X):
-            X.reshape(1, len(X))
+            X = np.asarray(X).reshape(1, -1)
             Yarr = -(self._RX*X).T @ self._RY # _RX: (num_rxns, num_upcmps); _RY: (num_rxns, num_downcmps)
             Y = Yarr.sum(axis=0) # Yarr: (num_upcmps, num_downcmps)
-            return Y.reshape(Y.shape[1],)
+            return Y
         self._reactions = reactions
         
 
@@ -471,7 +472,7 @@ class mADMjunction(ADMjunction):
         for attr in ('i_N', 'i_P'):
             vadm = get(cmps_adm.S_ac, attr)
             if get(cmps_asm.S_A, attr) != vadm:
-                cmps_asm.S_A.i_N = vadm
+                setv(cmps_asm.S_A, attr, vadm)
                 warn(f"ASM component S_A's {attr} is changed to match "
                      "the ADM component S_ac.") 
         
@@ -682,8 +683,9 @@ class ADMtoASM(ADMjunction):
             S_IN += excess_XIn
             if S_IN < 0:
                 if isclose(S_IN, 0, rel_tol=rtol, abs_tol=atol): S_IN = 0
-                raise RuntimeError('Not enough nitrogen (X_I + S_IN) to map '
-                                   'all ADM X_I into ASM X_I')
+                else:
+                    raise RuntimeError('Not enough nitrogen (X_I + S_IN) to map '
+                                       'all ADM X_I into ASM X_I')
             
             # Step 3: map ADM S_I into ASM S_I and S_NH
             excess_SIn = S_I * (adm_S_I_i_N - asm_S_I_i_N)
@@ -694,8 +696,9 @@ class ADMtoASM(ADMjunction):
                 S_IN += excess_SIn
                 if S_IN < 0:
                     if isclose(S_IN, 0, rel_tol=rtol, abs_tol=atol): S_IN = 0
-                    raise RuntimeError('Not enough nitrogen (S_I + S_IN) to map '
-                                       'all ADM S_I into ASM S_I')
+                    else:
+                        raise RuntimeError('Not enough nitrogen (S_I + S_IN) to map '
+                                           'all ADM S_I into ASM S_I')
             S_NH += S_IN
                 
             # Step 4: map all soluble substrates into S_S and S_ND        
@@ -704,7 +707,7 @@ class ADMtoASM(ADMjunction):
             if ssub_cod*S_S_i_N <= ssub_n:
                 S_S = ssub_cod
                 S_ND = ssub_n
-                if S_S_i_N != 0: S_ND -= S_S/S_S_i_N # S_S.i_N should technically be zero
+                if S_S_i_N != 0: S_ND -= S_S*S_S_i_N # S_S.i_N should technically be zero
             else:
                 if isclose(ssub_cod*S_S_i_N, ssub_n, rel_tol=rtol, abs_tol=atol): 
                     S_S = ssub_cod
@@ -1236,11 +1239,11 @@ class ASM2dtoADM1(ADMjunction):
             
             if cod_spl <= O2_coddm:
                 S_O2 = O2_coddm - cod_spl
-                S_F = S_A =  X_S = X_H = X_AUT = 0
+                S_F = S_A = X_S = X_PHA = X_H = X_AUT = X_PAO = 0
             elif cod_spl <= O2_coddm + NO3_coddm:
                 S_O2 = 0
                 S_NO3 = -(O2_coddm + NO3_coddm - cod_spl)/S_NO3_i_COD
-                S_A = S_F = X_S = X_H = X_AUT = 0
+                S_A = S_F = X_S = X_PHA = X_H = X_AUT = X_PAO = 0
             else:
                 S_A -= O2_coddm + NO3_coddm
                 if S_A < 0:
@@ -1754,8 +1757,6 @@ class mADM1toASM2d(mADMjunction):
             if cod_bl:
                 return asm_vals
             else:
-                print('COD not balanced')
-                breakpoint()
                 if cod_err > 0: dcod = -(cod_err - cod_tol)/asm_cod
                 else: dcod = -(cod_err + cod_tol)/asm_cod
                 _asm_vals = asm_vals * (1 + (asm_i_COD>0)*dcod)
@@ -1776,8 +1777,6 @@ class mADM1toASM2d(mADMjunction):
             if tkn_bl:
                 return asm_vals
             else:
-                print('TKN not balanced')
-                breakpoint()
                 if tkn_err > 0: dtkn = -(tkn_err - tkn_tol)/asm_tkn
                 else: dtkn = -(tkn_err + tkn_tol)/asm_tkn
                 _asm_vals = asm_vals * (1 + (asm_i_N>0)*dtkn)
@@ -1798,8 +1797,6 @@ class mADM1toASM2d(mADMjunction):
             if tp_bl:
                 return asm_vals
             else:
-                print('TP not balanced')
-                breakpoint()
                 if tp_err > 0: dtp = -(tp_err - tp_tol)/asm_tp
                 else: dtp = -(tp_err + tp_tol)/asm_tp
                 _asm_vals = asm_vals * (1 + (asm_i_P>0)*dtp)
@@ -1817,8 +1814,6 @@ class mADM1toASM2d(mADMjunction):
                         f'effluent (ASM) TP is {asm_tp} or {asm_tp*(1+dtp)}. ')
                     return asm_vals
         else:
-            print('At least two of COD, TKN, and TP not balanced')
-            breakpoint()
             warn('cannot balance COD, TKN and TP at the same time. \n'
                  'Atleast two of the three COD, TKN, and TP are not balanced \n'
                 f'time with rtol={self.rtol} and atol={self.atol}.\n '
@@ -2520,12 +2515,12 @@ class A1junction(ADMjunction):
         for attr in ('i_N', 'i_P'):
             vadm = get(cmps_adm.S_ac, attr)
             if get(cmps_asm.S_A, attr) != vadm:
-                cmps_asm.S_A.i_N = vadm
+                setv(cmps_asm.S_A, attr, vadm)
                 warn(f"ASM component S_A's {attr} is changed to match "
                      "the ADM component S_ac.") 
         
         if cmps_asm.S_IC.measured_as != cmps_adm.S_IC.measured_as:
-            raise RuntimeError('S_ALK in ASM and S_IC in ADM must both be measured as "C".')
+            raise RuntimeError('S_IC in ASM and S_IC in ADM must both be measured as "C".')
         if cmps_asm.S_NH4.measured_as != cmps_adm.S_IN.measured_as:
             raise RuntimeError('S_NH4 in ASM and S_IN in ADM must both be measured as "N".')
         if cmps_asm.S_PO4.measured_as != cmps_adm.S_IP.measured_as:
@@ -2762,16 +2757,16 @@ class ADM1ptomASM2d(A1junction):
                     asm_vals -= fraction_dissolve * X_MgCO3 * mgc_sto
                 if asm_vals[8] < 0:
                     asm_vals[8] = 0
-            if S_IN < 0:
+            if asm_vals[in_idx] < 0:
                 xn_mmp = sum(asm_vals[_mmp_idx] * mmp_in)
                 if xn_mmp > 0:
-                    fraction_dissolve = max(0, min(1, - S_IN / xn_mmp))
+                    fraction_dissolve = max(0, min(1, - asm_vals[in_idx] / xn_mmp))
                     asm_vals -= fraction_dissolve * X_struv * struv_sto
-                    X_struv = asm_vals[_mmp_idx[0]]
-            if S_IP < 0:
+                    X_struv = asm_vals[_mmp_idx[1]]
+            if asm_vals[ip_idx] < 0:
                 xp_mmp = sum(asm_vals[_mmp_idx] * mmp_ip)
                 if xp_mmp > 0:
-                    fraction_dissolve = max(0, min(1, - S_IP / xp_mmp))
+                    fraction_dissolve = max(0, min(1, - asm_vals[ip_idx] / xp_mmp))
                     asm_vals -= fraction_dissolve * X_struv * struv_sto
                     asm_vals -= fraction_dissolve * X_newb * newb_sto
                     asm_vals -= fraction_dissolve * X_ACP * acp_sto
