@@ -130,7 +130,7 @@ class MembraneDistillation(SanUnit):
                  # but if there is the mem_out parameter,
                  # the lifetime here should be equal to or larger than the system's lifetime so there is no replacement,
                  # 7920 happens to be higher than the system's lifetime (30 years)
-                 lifetime={'Membrane': 7920},
+                 lifetime=None,
                  influent_pH=8.16, # CHG effluent pH: 8.16 ± 0.25 [1]
                  target_pH=10,
                  N_S_ratio=2,
@@ -153,6 +153,7 @@ class MembraneDistillation(SanUnit):
                  membrane_price=90/GDPCTPI[2008]*GDPCTPI[2022], #[6]
                  ):
         
+        lifetime = {'Membrane': 7920} if lifetime is None else dict(lifetime)
         SanUnit.__init__(self, ID, ins, outs, thermo, init_with,
                          include_construction=include_construction,
                          lifetime=lifetime)
@@ -172,12 +173,36 @@ class MembraneDistillation(SanUnit):
             Construction('membrane', linked_unit=self, item='RO', quantity_unit='m2'),
             ]
     
+    def _find_chg_unit(self):
+        visited = set()
+        queue = [self.ins[0]._source]
+        while queue:
+            unit = queue.pop(0)
+            if unit is None or unit in visited:
+                continue
+            visited.add(unit)
+            if hasattr(unit, 'CHGout_N'):
+                return unit
+            for s in unit.ins:
+                if s is not None and s._source is not None and s._source not in visited:
+                    queue.append(s._source)
+        return None
+
     def _run(self):
-        
+
         influent, acid, base, mem_in = self.ins
         ammoniumsulfate, ww, mem_out, ammoniumsulfatesolution = self.outs
-        
-        self.CHG = self.ins[0]._source.ins[0]._source.ins[0]._source
+
+        chg = self._find_chg_unit()
+        if chg is None:
+            existing = getattr(self, 'CHG', None)
+            if existing is not None and hasattr(existing, 'CHGout_N'):
+                chg = existing
+            else:
+                raise RuntimeError(
+                    f'Could not find an upstream unit providing `CHGout_N` for {self.ID}.'
+                )
+        self.CHG = chg
         
         if self.CHG.CHGout_N == 0:
             ww.copy_like(influent)
@@ -230,14 +255,20 @@ class MembraneDistillation(SanUnit):
             # Values%20for%20Henry's%20law%20constants,gas%20constant%20(8.20575%\
             # 20%C3%97%2010 (accessed 2022-11-11)
             
-            kf = 1/(1/self.Ka - 1/dimensionless_Henry/km*(1 + (10**-14/10**(-pKa))*10**\
-                  (-self.target_pH)/(10**(-14))))
-            
+            kf_inv = 1/self.Ka - (1 + 10**(pKa - self.target_pH))/(dimensionless_Henry*km)
+            if kf_inv <= 0:
+                raise ValueError(
+                    f'Infeasible mass-transfer parameters for {self.ID}: membrane '
+                    f'resistance at pH {self.target_pH} and T={influent.T:.2f} K '
+                    f'meets or exceeds 1/Ka ({1/self.Ka:.1f} s/m), yielding non-positive kf.'
+                )
+            kf = 1/kf_inv
+
             J = kf*ammonia/influent.F_mass*1000*log(X_NH3_f_m/X_NH3_f)*3600 # in kg/m2/h
-            
+
             NH3_mass_flow = J*self.membrane_area
-            
-            ammonia_transfer_ratio = min(1, NH3_mass_flow/ammonia)
+
+            ammonia_transfer_ratio = min(1, max(0, NH3_mass_flow/ammonia)) if ammonia > 0 else 0
             
             ammoniumsulfate.imass['NH42SO4'] = ammonia*ammonia_transfer_ratio/34.062*132.14
             ammoniumsulfatesolution.imass['H2O'] = acid.imass['H2O']
@@ -256,7 +287,7 @@ class MembraneDistillation(SanUnit):
                        
             ww.imass['H2O'] -= (ww.imass['C'] + ww.imass['N'] + ww.imass['P'])
             
-            ww.imass['H2O'] += self.ins[2].F_mass
+            ww.mass += base.mass
             
             ammoniumsulfate.T = ammoniumsulfatesolution.T = acid.T
             ammoniumsulfate.P = ammoniumsulfatesolution.P = acid.P
