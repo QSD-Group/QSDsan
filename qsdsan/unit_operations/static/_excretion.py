@@ -107,18 +107,18 @@ class Excretion(SanUnit):
 
         ur_exc = self.ur_exc / factor
         ur.imass['H2O'] = self.ur_moi * ur_exc
-        ur.imass['OtherSS'] = ur_exc - ur.F_mass
+        ur.imass['OtherSS'] = max(0., ur_exc - ur.F_mass)
 
         fec_exc = self.fec_exc / factor
-        fec_N = (1-self.N_ur)/self.N_ur * ur_N
+        fec_N = (1-self.N_ur)/self.N_ur * ur_N if self.N_ur else 0.
         fec.imass['NH3'] = fec_N * self.N_fec_NH3
         fec.imass['NonNH3'] = fec_N - fec.imass['NH3']
-        fec.imass['P'] = (1-self.P_ur)/self.P_ur * ur.imass['P']
-        fec.imass['K'] = (1-self.K_ur)/self.K_ur * ur.imass['K']
+        fec.imass['P'] = (1-self.P_ur)/self.P_ur * ur.imass['P'] if self.P_ur else 0.
+        fec.imass['K'] = (1-self.K_ur)/self.K_ur * ur.imass['K'] if self.K_ur else 0.
         fec.imass['Mg'] = self.Mg_fec / factor
         fec.imass['Ca'] = self.Ca_fec / factor
         fec.imass['H2O'] = self.fec_moi * fec_exc
-        fec.imass['OtherSS'] = fec_exc - fec.F_mass
+        fec.imass['OtherSS'] = max(0., fec_exc - fec.F_mass)
 
         # 14 kJ/g COD, the average lower heating value of excreta
         tot_COD = e_cal*self.e_exc*4.184/14/1e3 # in kg COD/hr
@@ -131,8 +131,8 @@ class Excretion(SanUnit):
         (e.g. one that distinguishes soluble vs. particulate COD) can
         override this to set explicit component mass flows instead.
         '''
-        ur._COD = tot_COD*(1-self.e_fec) / (ur.F_vol/1e3) # in mg/L
-        fec._COD = tot_COD*self.e_fec / (fec.F_vol/1e3) # in mg/L
+        ur._COD = tot_COD*(1-self.e_fec) / (ur.F_vol/1e3) if ur.F_vol else 0. # in mg/L
+        fec._COD = tot_COD*self.e_fec / (fec.F_vol/1e3) if fec.F_vol else 0. # in mg/L
 
     @property
     def e_cal(self):

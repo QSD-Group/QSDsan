@@ -185,18 +185,9 @@ class Hydroprocessing(Reactor):
                  PSA_efficiency=0.9,
                  gas_yield=0.03880+0.00630, # gas_yield = 1 - oil_yield
                  oil_yield=1-0.03880-0.00630,
-                 gas_composition={'CO2': 0.03880, 'CH4': 0.00630},
-                 oil_composition={
-                     'CYCHEX': 0.03714, 'HEXANE': 0.01111,
-                     'HEPTANE': 0.11474, 'OCTANE': 0.08125,
-                     'C9H20': 0.09086, 'C10H22': 0.11756,
-                     'C11H24': 0.16846, 'C12H26': 0.13198,
-                     'C13H28': 0.09302, 'C14H30': 0.04643,
-                     'C15H32': 0.03250, 'C16H34': 0.01923,
-                     'C17H36': 0.00431, 'C18H38': 0.00099,
-                     'C19H40': 0.00497, 'C20H42': 0.00033,
-                     },
-                 aqueous_composition={'H2O': 1},
+                 gas_composition=None,
+                 oil_composition=None,
+                 aqueous_composition=None,
                  internal_heat_exchanging=True,
                  use_decorated_cost='Hydrocracker',
                  dynamic_V_wf=False,
@@ -222,9 +213,20 @@ class Hydroprocessing(Reactor):
         self.PSA_efficiency = PSA_efficiency
         self.gas_yield = gas_yield
         self.oil_yield = oil_yield
-        self.gas_composition = gas_composition
-        self.oil_composition = oil_composition
-        self.aqueous_composition = aqueous_composition
+        self.gas_composition = ({'CO2': 0.03880, 'CH4': 0.00630}
+                                if gas_composition is None else gas_composition)
+        self.oil_composition = ({
+            'CYCHEX': 0.03714, 'HEXANE': 0.01111,
+            'HEPTANE': 0.11474, 'OCTANE': 0.08125,
+            'C9H20': 0.09086, 'C10H22': 0.11756,
+            'C11H24': 0.16846, 'C12H26': 0.13198,
+            'C13H28': 0.09302, 'C14H30': 0.04643,
+            'C15H32': 0.03250, 'C16H34': 0.01923,
+            'C17H36': 0.00431, 'C18H38': 0.00099,
+            'C19H40': 0.00497, 'C20H42': 0.00033,
+            } if oil_composition is None else oil_composition)
+        self.aqueous_composition = ({'H2O': 1}
+                                    if aqueous_composition is None else aqueous_composition)
         self.internal_heat_exchanging = internal_heat_exchanging
         IC_in = Stream(f'{ID}_IC_in')
         IC_out = Stream(f'{ID}_IC_out')
@@ -274,7 +276,7 @@ class Hydroprocessing(Reactor):
         eff_oil.empty()
         eff_oil.imass[self.eff_composition.keys()] = self.eff_composition.values()
         eff_oil.F_mass = inf_oil.F_mass*(1 + hydrogen_rxned_to_inf_oil)
-        eff_oil.imass['H2'] = H2_wasted
+        eff_oil.imass['H2'] += H2_wasted
         eff_oil.P = self.P
         eff_oil.T = self.T
         eff_oil.vle(T=eff_oil.T, P=eff_oil.P)
@@ -362,9 +364,9 @@ class Hydroprocessing(Reactor):
             # constant; confirmed via diagnostics to reproduce the old
             # model's installed cost almost exactly when combined with
             # itemized (non-decorated) reactor costing.
-            V_H2 = H2.F_vol/self.hydrogen_ratio*101325/self.P
+            V_H2 = IC_ins0.F_vol/self.hydrogen_ratio*101325/self.P if (self.hydrogen_ratio and self.P) else 0.
             V_oil = self.ins[0].F_vol
-            self.V_wf = 0.4*V_oil/(V_oil + V_H2)
+            self.V_wf = 0.4*V_oil/(V_oil + V_H2) if (V_oil + V_H2) else 0.4
 
         Reactor._design(self)
 
@@ -466,9 +468,12 @@ class Hydroprocessing(Reactor):
         oil_yield = self.oil_yield
         gas_yield = self.gas_yield
         aq_yield = self.aq_yield
-        eff_composition = {k: v*gas_yield for k, v in gas_composition.items()}
-        eff_composition.update({k: v*oil_yield for k, v in oil_composition.items()})
-        eff_composition.update({k: v*aq_yield for k, v in aqueous_composition.items()})
+        eff_composition = {}
+        for comp, yld in ((gas_composition, gas_yield),
+                          (oil_composition, oil_yield),
+                          (aqueous_composition, aq_yield)):
+            for k, v in comp.items():
+                eff_composition[k] = eff_composition.get(k, 0.) + v*yld
         return self._normalize_composition(eff_composition)
 
     @property

@@ -109,11 +109,7 @@ class CatalyticHydrothermalGasification(Reactor):
                   cool_temp=60+273.15,
                   WHSV=3.562,
                   catalyst_lifetime=7920, # 1 year [1]
-                  gas_composition={'CH4':0.527,
-                                   'CO2':0.432,
-                                   'C2H6':0.011,
-                                   'C3H8':0.030,
-                                   'H2':0.0001}, # [1]
+                  gas_composition=None, # [1]
                   gas_C_2_total_C=0.5981, # [1]
                   P=None, tau=20/60, void_fraction=0.5, # [2, 3]
                   length_to_diameter=2, diameter=None,
@@ -131,7 +127,12 @@ class CatalyticHydrothermalGasification(Reactor):
         self.cool_temp = cool_temp
         self.WHSV = WHSV
         self.catalyst_lifetime = catalyst_lifetime
-        self.gas_composition = gas_composition
+        self.gas_composition = ({'CH4': 0.527,
+                                 'CO2': 0.432,
+                                 'C2H6': 0.011,
+                                 'C3H8': 0.030,
+                                 'H2': 0.0001}
+                                if gas_composition is None else dict(gas_composition))
         self.gas_C_2_total_C = gas_C_2_total_C
         pump_in = Stream(f'{ID}_pump_in')
         pump_out = Stream(f'{ID}_pump_out')
@@ -176,12 +177,21 @@ class CatalyticHydrothermalGasification(Reactor):
         for name, ratio in self.gas_composition.items():
             gas_C_ratio += ratio*cmps[name].i_C
             
-        gas_mass = chg_in.imass['C']*self.gas_C_2_total_C/gas_C_ratio
+        if chg_in.imass['C'] == 0:
+            gas_mass = 0.
+        else:
+            if gas_C_ratio <= 0:
+                raise ValueError(f'Carbon fraction of gas composition must be positive, not {gas_C_ratio}.')
+            gas_mass = chg_in.imass['C']*self.gas_C_2_total_C/gas_C_ratio
+            if gas_mass > chg_in.F_mass:
+                from warnings import warn
+                warn('Calculated CHG gas mass exceeds influent mass; clamped to influent mass.')
+                gas_mass = chg_in.F_mass
         
         for name,ratio in self.gas_composition.items():
             chg_out.imass[name] = gas_mass*ratio
                 
-        chg_out.imass['H2O'] = chg_in.F_mass - gas_mass
+        chg_out.imass['H2O'] = max(0., chg_in.F_mass - gas_mass)
         # all C, N, and P are accounted in H2O here, but will be calculated as properties.
 
         chg_out.T = self.cool_temp
@@ -342,8 +352,9 @@ class KnockOutDrum(Reactor):
         Reactor._cost(self)
         purchase_costs = self.baseline_purchase_costs
         # Newer BioSTEAM names this item 'Pressure vessel' regardless of vessel type
-        key = 'Pressure vessel' if 'Pressure vessel' in purchase_costs             else f'{self.vessel_type} pressure vessel'
-        purchase_costs[key] *= self.drum_cost_factor
+        key = 'Pressure vessel' if 'Pressure vessel' in purchase_costs else f'{self.vessel_type} pressure vessel'
+        if key in purchase_costs:
+            purchase_costs[key] *= self.drum_cost_factor
 
 # =============================================================================
 # HTL
@@ -460,16 +471,11 @@ class HydrothermalLiquefaction(Reactor):
                  init_with='WasteStream', include_construction=False,
                  T=280+273.15,
                  P=101325,
-                 dw_yields={
-                     'gas': 0,
-                     'aqueous': 0,
-                     'biocrude': 0,
-                     'char': 1,
-                     },
-                 gas_composition={'HTLgas': 1},
-                 aqueous_composition={'HTLaqueous': 1},
-                 biocrude_composition={'HTLbiocrude': 1},
-                 char_composition={'HTLchar': 1},
+                 dw_yields=None,
+                 gas_composition=None,
+                 aqueous_composition=None,
+                 biocrude_composition=None,
+                 char_composition=None,
                  internal_heat_exchanging=True,
                  eff_T=60+273.15,
                  eff_P=30*6894.76,
@@ -482,20 +488,20 @@ class HydrothermalLiquefaction(Reactor):
                  wall_thickness_factor=1,
                  vessel_material='Stainless steel 316',
                  vessel_type='Horizontal',
-                 F_M={
-                     'Horizontal pressure vessel': 2.7,
-                     'Vertical pressure vessel': 2.7,
-                     },
+                 F_M=None,
                  ):
         SanUnit.__init__(self, ID, ins, outs, thermo, init_with,
                           include_construction=include_construction)
         self.T = T
         self.P = P
-        self.dw_yields = dw_yields
-        self.gas_composition = gas_composition
-        self.aqueous_composition = aqueous_composition
-        self.biocrude_composition = biocrude_composition
-        self.char_composition = char_composition
+        self.dw_yields = ({'gas': 0, 'aqueous': 0, 'biocrude': 0, 'char': 1}
+                          if dw_yields is None else dw_yields)
+        self.gas_composition = {'HTLgas': 1} if gas_composition is None else gas_composition
+        self.aqueous_composition = ({'HTLaqueous': 1}
+                                    if aqueous_composition is None else aqueous_composition)
+        self.biocrude_composition = ({'HTLbiocrude': 1}
+                                     if biocrude_composition is None else biocrude_composition)
+        self.char_composition = {'HTLchar': 1} if char_composition is None else char_composition
         self.internal_heat_exchanging = internal_heat_exchanging
         inf_pre_hx = Stream(f'{ID}_inf_pre_hx')
         eff_pre_hx = Stream(f'{ID}_eff_pre_hx')
@@ -526,8 +532,11 @@ class HydrothermalLiquefaction(Reactor):
         self.kW_per_m3 = kW_per_m3
         self.wall_thickness_factor = wall_thickness_factor
         # See KnockOutDrum.__init__'s comment: F_M must be assigned before
-        # vessel_material, whose setter mutates F_M in place.
-        self.F_M = F_M
+        # vessel_material, whose setter mutates F_M in place. Copy so neither
+        # defaults nor caller-supplied dicts are mutated across instances.
+        self.F_M = ({'Horizontal pressure vessel': 2.7,
+                     'Vertical pressure vessel': 2.7}
+                    if F_M is None else dict(F_M))
         self.vessel_material = vessel_material
         self.vessel_type = vessel_type
 
@@ -552,7 +561,12 @@ class HydrothermalLiquefaction(Reactor):
         crude.F_mass = tot_dw * dw_yields['biocrude']
         char.F_mass = tot_dw * dw_yields['char']
 
-        aq.imass['Water'] = feed.imass['Water'] - sum(i.imass['Water'] for i in (gas, crude, char))
+        aq_water = feed.imass['Water'] - sum(i.imass['Water'] for i in (gas, crude, char))
+        if aq_water < 0:
+            from warnings import warn
+            warn('Negative water flow calculated for HTL aqueous phase; clamped to 0.')
+            aq_water = 0.
+        aq.imass['Water'] = aq_water
 
         for i in outs:
             i.T = self.T
@@ -626,7 +640,6 @@ class HydrothermalLiquefaction(Reactor):
         self.baseline_purchase_costs.clear()
         if self.use_decorated_cost:
             Design = self.design_results
-            Design.clear()
             ins0 = self.ins[0]
             Design['Wet mass flowrate'] = ins0.F_mass/_lb_to_kg
             self._decorated_cost()
@@ -679,11 +692,11 @@ class HydrothermalLiquefaction(Reactor):
     def biocrude_HHV(self):
         '''[float] Higher heating value of the biocrude, MJ/kg.'''
         crude = self.outs[2]
-        return crude.HHV/crude.F_mass/1e3
+        return crude.HHV/crude.F_mass/1e3 if crude.F_mass else 0.
 
     @property
     def energy_recovery(self):
         '''[float] Fraction of the feedstock's HHV recovered in the biocrude.'''
         feed = self.ins[0]
         crude = self.outs[2]
-        return crude.HHV/feed.HHV
+        return crude.HHV/feed.HHV if feed.HHV else 0.

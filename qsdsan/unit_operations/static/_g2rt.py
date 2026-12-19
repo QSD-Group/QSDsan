@@ -101,11 +101,10 @@ class mSCWOGasModule(IsothermalCompressor):
         IsothermalCompressor.__init__(self, ID=ID, ins=ins, outs=outs,
                                       P = P, eta = eta, vle = vle,
                                       compressor_type = compressor_type, driver= driver,
-                                      material = material, driver_efficiency = driver_efficiency
+                                      material = material, driver_efficiency = driver_efficiency,
+                                      thermo = thermo, include_construction = include_construction,
+                                      F_BM_default = 1,
                                       )
-        SanUnit.__init__(self, ID, ins, outs, thermo=thermo, init_with=init_with,
-                         F_BM_default=1)
-        self.include_construction = include_construction
         self.user_scale_up = user_scale_up
         self.extreme = extreme
         self.capital_scale_func = capital_scale_func
@@ -145,7 +144,6 @@ class mSCWOGasModule(IsothermalCompressor):
     
     
     def _design(self):
-        self._init_lca()
         air_in, = self.ins
         air_out, = self.outs
         air_in.imass['N2'] = air_out.imass['N2']
@@ -153,13 +151,13 @@ class mSCWOGasModule(IsothermalCompressor):
         air_out.P = self.P
         air_out.T = air_in.T
         super()._design()
-        design = self.design_results
-        constr = self.construction
-        design['StainlessSteel'] = constr[2].quantity = self.stainless_steel_weight
-        self.add_construction(add_cost = False)
+        if self.include_construction:
+            design = self.design_results
+            constr = self.construction
+            design['StainlessSteel'] = constr[2].quantity = self.stainless_steel_weight
+            self.add_construction(add_cost = False)
         
     def _cost(self):
-        super()._design()
         D = self.design_results
         C = self.baseline_purchase_costs
         C['Compressor'] = self.compressor_cost *(self.user_scale_up ** 0.6)
@@ -206,8 +204,9 @@ class mSCWOGasModule(IsothermalCompressor):
     
     @property
     def power_kW(self):
-        super()._design()
         D = self.design_results
+        if 'Ideal power' not in D:
+            super()._design()
         if self.extreme:
             return (self.dosing_valve_power_demand * self.dosing_valve_daily_operation/24*self.user_scale_up+
                            D['Ideal power']/self.eta/self.extreme_compressor_efficiency)   # kWh/hr
@@ -281,8 +280,8 @@ class mSCWOReactorModule(SanUnit):
         gas_product.P = N2O.P = liquid_effluent.P = ash.P= 101325 #release into atmosphere
         N2O.phase = 'g'
         ash.phase = 's'
-        N2O.imass['N2O'] = (feces.imass['NH3'] + feces.imass['NonNH3']/14*44/2
-                            ) * self.N2O_nitrogen_fraction #kg/hr
+        N2O.imass['N2O'] = (feces.imass['NH3'] + feces.imass['NonNH3'])/14*44/2 \
+                            * self.N2O_nitrogen_fraction #kg/hr
         
         compressed_air.T = feces.T = self.operating_temperature
         final_enthalpy_flow = (compressed_air.H + 
@@ -315,7 +314,8 @@ class mSCWOReactorModule(SanUnit):
         ash.imass['xCOD'] = liquid_effluent.imass['xCOD'] * (1 - self.carbon_conversion_efficiency)
         ash.imass['P'] = feces.imass['P'] * (1-self.P_loss) #assume P all go to solid phase
         gas_product.imass['P'] = feces.imass['P'] * self.P_loss
-        liquid_effluent.imass['K'] = feces.imass['P'] * (1-self.K_loss)
+        liquid_effluent.imass['P'] = 0
+        liquid_effluent.imass['K'] = feces.imass['K'] * (1-self.K_loss)
         gas_product.imass['K'] = feces.imass['K'] * self.K_loss
         ash.imass['WoodAsh'] = (feces.F_mass * (1-mc) * self.feces_ash_content) # kg ash /hr
         liquid_effluent.imass['sCOD'] *= (1-self.carbon_conversion_efficiency)
@@ -455,28 +455,29 @@ class mSCWOConcentratorModule(SanUnit):
         waste_out.imass['H2O'] = TS_in/(1-mc_out)*mc_out #kg water/hr
         
         #Calculate N2O and CH4 emissions
+        tot_COD_g = (ro_waste_in.COD * ro_waste_in.F_vol +
+                     mscwo_liquid_in.COD * mscwo_liquid_in.F_vol +
+                     mscwo_ash_in.COD * mscwo_ash_in.F_vol)
         CH4.imass['CH4'] = drying_CH4_to_air = \
-            self.drying_CH4_emissions * self.carbon_COD_ratio * \
-            (ro_waste_in.COD * ro_waste_in.F_vol + 
-             mscwo_liquid_in.COD * mscwo_liquid_in.F_vol
-             ) / 1000 # kg CH4 /hr
-        drying_NH3_to_air = self.drying_NH3_emissions * (ro_waste_in.imass['NH3'] +
-                                                         mscwo_liquid_in.imass['NH3']
-                                                         ) # kg NH3 /hr
+            self.drying_CH4_emissions * self.carbon_COD_ratio * tot_COD_g / 1000 # kg CH4 /hr
+        tot_NH3_in = (ro_waste_in.imass['NH3'] +
+                      mscwo_liquid_in.imass['NH3'] +
+                      mscwo_ash_in.imass['NH3'])
+        drying_NH3_to_air = self.drying_NH3_emissions * tot_NH3_in # kg NH3 /hr
         
         N2O.imass['N2O'] = drying_NH3_to_air * self.NH3_to_N2O /14/2 * 44 # kg N2O /hr
-        waste_out.imass['NH3'] = ro_waste_in.imass['NH3'] + mscwo_liquid_in.imass['NH3'] - drying_NH3_to_air
+        waste_out.imass['NH3'] = tot_NH3_in - drying_NH3_to_air
 
         NH3_gas.imass['NH3'] = drying_NH3_to_air * (1-self.NH3_to_N2O) # kg NH3 /hr
-        excess_water.imass['H2O'] = self.excess_water_recirculation * (ro_waste_in.imass['H2O'] + 
-                                                                       mscwo_liquid_in.imass['H2O'] - 
-                                                                       waste_out.imass['H2O']) * self.excess_water_recirculate_ratio
-        excess_water.imass[solubles] = self.excess_water_recirculation * (ro_waste_in.imass[solubles]+
-                                                                          mscwo_liquid_in.imass[solubles])* self.excess_water_recirculate_ratio
-        water_vapor.imass['H2O'] = (ro_waste_in.imass['H2O'] + 
-                                    mscwo_liquid_in.imass['H2O'] - 
-                                    waste_out.imass['H2O'] - 
-                                    excess_water.imass['H2O']) #kg H2O/hr
+        tot_H2O_in = (ro_waste_in.imass['H2O'] +
+                      mscwo_liquid_in.imass['H2O'] +
+                      mscwo_ash_in.imass['H2O'])
+        tot_solubles_in = (ro_waste_in.imass[solubles] +
+                           mscwo_liquid_in.imass[solubles] +
+                           mscwo_ash_in.imass[solubles])
+        excess_water.imass['H2O'] = self.excess_water_recirculation * (tot_H2O_in - waste_out.imass['H2O']) * self.excess_water_recirculate_ratio
+        excess_water.imass[solubles] = self.excess_water_recirculation * tot_solubles_in * self.excess_water_recirculate_ratio
+        water_vapor.imass['H2O'] = tot_H2O_in - waste_out.imass['H2O'] - excess_water.imass['H2O'] #kg H2O/hr
         # Store the calculated value of water_vapor.imass['H2O'] for use in the _cost function
         if self.extreme:
             if water_vapor.imass['H2O'] * self.extreme_energy_required_to_evaporize_water >=  (recovered_energy_from_mscwo/3600+ self.fan_power_demand*self.fan_daily_operation/24):
@@ -490,13 +491,12 @@ class mSCWOConcentratorModule(SanUnit):
                 self.required_energy_input = self.fan_power_demand*self.fan_daily_operation/24 #minimal fan operation
         #Calculate COD
         self.drying_CO2_to_air = (self.drying_CO2_emissions * self.carbon_COD_ratio
-                             * (ro_waste_in.COD * ro_waste_in.F_vol + 
-                              mscwo_liquid_in.COD * mscwo_liquid_in.F_vol
-                              ) / 1000) # kg CO2 /hr
+                             * tot_COD_g / 1000) # kg CO2 /hr
         # 44/12/16 are the molecular weights of CO2, C, and CH4, respectively
-        waste_out.imass['sCOD'] =  (waste_out.imass['sCOD'] + mscwo_liquid_in.imass['sCOD']) \
-            -((self.drying_CO2_to_air/44*12+drying_CH4_to_air/16*12) / self.carbon_COD_ratio + 
-              excess_water.imass['sCOD'])
+        waste_out.imass['sCOD'] -= (
+            (self.drying_CO2_to_air/44*12+drying_CH4_to_air/16*12) / self.carbon_COD_ratio
+            + excess_water.imass['sCOD']
+            )
         water_vapor.imass['P'] = self.P_loss * waste_out.imass['P']
         water_vapor.imass['K'] = self.K_loss * waste_out.imass['K']
         waste_out.imass['P'] *= (1-self.P_loss)
@@ -541,7 +541,7 @@ class mSCWOConcentratorModule(SanUnit):
         #C['Stainless steel'] = self.stainless_steel_cost * D['StainlessSteel']
         C['HeatingUnit'] = self.heating_unit_purchase_cost * D['HeatingUnit']
         C['ElectricMotor'] = self.motor_purchase_cost * D['ElectricMotor']
-        C['Pump'] = self.pump_purchase_cost * D['Pump'] *(self.user_scale_up ** 0.6)
+        C['Pump'] = self.pump_purchase_cost * D['Pump']
         #C['Polyethylene'] = self.polyethylene_cost * D['Polyethylene']
         C['Fan'] = self.fan_purchase_cost * self.fan_quantity
         C['Disc'] = self.disc_purchase_cost
@@ -664,7 +664,7 @@ class VolumeReductionCombustor(SanUnit):
         self.wood_pellets_kgphr = wood_pellets.imass['WoodPellet']
         wood_pellets.imass['H2O'] = wood_pellets.imass['WoodPellet'] * self.wood_moisture_content
         gas.phase = N2O.phase = CH4.phase = NO.phase = SO2.phase = NH3.phase = 'g'
-        gas.T = self.combustion_temperature
+        gas.T = self.combustion_temperature + 273.15
         # Moisture content
         mc = solid_cakes.imass['H2O']/solid_cakes.F_mass if solid_cakes.F_mass!=0 else 0
         
@@ -741,7 +741,7 @@ class VolumeReductionCombustor(SanUnit):
         total_equipment = 0.
         for equipment, cost in C.items():
             C[equipment] = cost * service_factor
-            total_equipment += cost
+            total_equipment += C[equipment]
          
         self.add_OPEX = ((self.capital_scale_func(total_equipment) if self.capital_scale_func else total_equipment)*self.material_replacement_cost/(365*24) + 
                          #USD/hr, assume replacement cost 5% of CAPEX per year
@@ -830,7 +830,7 @@ class FWMixer(Mixer):
         solubles = self.solubles
         N_tot_user = self.N_tot_user or self.N_toilet*self.N_user
         flushing.imass['H2O'] = self.flushing_water*N_tot_user
-        tap_water.imass['H2O'] = flushing.imass['H2O'] - ro_permeate.imass['H2O']
+        tap_water.imass['H2O'] = max(0., flushing.imass['H2O'] - ro_permeate.imass['H2O'])
         for i in solids+solubles:
             flushing.imass[i] = tap_water.imass[i] + ro_permeate.imass[i]
 
@@ -878,11 +878,11 @@ class VRpasteurization(SanUnit):
     outs: Iterable(stream)
         treated solids: solids treated from pasteurization.
     temp_pasteurization : float
-        Pasteurization temperature is 70°C or 343.15 K.
+        Pasteurization temperature, [°C] (defaults to CSV value, 90°C).
     solids_inlet_temp : float
-        Temperature of solids from the inlet.
+        Temperature of solids from the inlet, [°C] (defaults to CSV value, 25.6°C).
     heat_loss : float
-        Heat loss during pasteurization process is assumed to be 30%
+        Heat loss during pasteurization process, [%] (defaults to CSV value, 30%).
     
     See Also
     --------
@@ -898,14 +898,11 @@ class VRpasteurization(SanUnit):
     Cp_dm = 1.231 # kJ kg^-1 K^-1
     
     def __init__(self, ID='', ins=None, outs=(), thermo=None, init_with='WasteStream',
-                 heat_loss=0.3, solids_inlet_temp=273.15+25.6,
-                 temp_pasteurization= 273.15+90,user_scale_up=1,  extreme = False,
+                 heat_loss=None, solids_inlet_temp=None,
+                 temp_pasteurization=None, user_scale_up=1, extreme=False,
                  capital_scale_func=None, **kwargs):
         SanUnit.__init__(self, ID, ins, outs, thermo=thermo, init_with=init_with,
                           F_BM_default=1)
-        self.heat_loss = heat_loss
-        self.solids_inlet_temp = solids_inlet_temp
-        self.temp_pasteurization = temp_pasteurization
         self.user_scale_up = user_scale_up
         self.extreme = extreme
         self.capital_scale_func = capital_scale_func
@@ -915,6 +912,13 @@ class VRpasteurization(SanUnit):
             value = float(data.loc[para]['expected'])
             setattr(self, para, value)
         del data
+
+        if heat_loss is not None:
+            self.heat_loss = heat_loss
+        if solids_inlet_temp is not None:
+            self.solids_inlet_temp = solids_inlet_temp
+        if temp_pasteurization is not None:
+            self.temp_pasteurization = temp_pasteurization
 
         for attr, value in kwargs.items():
             setattr(self, attr, value)
@@ -931,6 +935,12 @@ class VRpasteurization(SanUnit):
                              Construction("polyethylene", linked_unit=self,
                                           item = "Polyethylene",
                                           quantity_unit= "kg")]
+
+    def _design(self):
+        design = self.design_results
+        constr = self.construction
+        design['StainlessSteel'] = constr[0].quantity = self.stainless_steel_weight
+        self.add_construction(add_cost=False)
         
     def _cost(self):
         C=self.baseline_purchase_costs
@@ -1153,7 +1163,6 @@ class VolumeReductionFilterPress(SanUnit):
                  solids = (),user_scale_up=1,  extreme = False,
                  capital_scale_func=None, **kwargs):
         SanUnit.__init__(self, ID, ins, outs, thermo=thermo, init_with=init_with,
-                                solids=solids,
                                 **kwargs)
         self.user_scale_up = user_scale_up
         self.extreme = extreme
@@ -1196,7 +1205,7 @@ class VolumeReductionFilterPress(SanUnit):
         TS_in = pasteurized_solids.imass[solids].sum() # kg TS dry/hr
         TS_out = solid_cakes.imass[solids].sum()
         #calculate water and solid COD in the solid cakes
-        solid_cakes.imass['H2O'] = TS_in/(1-mc_out)*mc_out
+        solid_cakes.imass['H2O'] = TS_out/(1-mc_out)*mc_out
         solid_cakes.imass[solubles] = pasteurized_solids.imass[solubles]*\
             (TS_out/(1-mc_out)-TS_out)/(pasteurized_solids.F_mass-TS_in)
         supernatant.mass = pasteurized_solids.mass-solid_cakes.mass
@@ -1394,7 +1403,7 @@ class VRConcentrator(SanUnit):
         #C['Stainless steel'] = self.stainless_steel_cost * D['StainlessSteel']
         C['HeatingUnit'] = self.heating_unit_purchase_cost * D['HeatingUnit']
         C['ElectricMotor'] = self.motor_purchase_cost * D['ElectricMotor']
-        C['Pump'] = self.pump_purchase_cost * D['Pump'] *(self.user_scale_up ** 0.6)
+        C['Pump'] = self.pump_purchase_cost * D['Pump']
         #C['Polyethylene'] = self.polyethylene_cost * D['Polyethylene']
         C['Fan'] = self.fan_purchase_cost * self.fan_quantity
         C['Disc'] = self.disc_purchase_cost
@@ -1733,7 +1742,7 @@ class VRdryingtunnel(SanUnit):
         solid_cakes, N2O, CH4, NH3_gas, water_vapor  = self.outs
         solid_cakes.copy_like(mixture)
         solubles, solids = self.solubles, self.solids
-        N2O.phase = CH4.phase = NH3_gas.phase = water_vapor.phase
+        N2O.phase = CH4.phase = NH3_gas.phase = water_vapor.phase = 'g'
         #Calculate water and solids in the solids cake
         mc_in = solid_cakes.imass['H2O'] / solid_cakes.F_mass # fraction
         mc_out = self.moisture_content_out/100
@@ -1997,7 +2006,8 @@ class G2RTControls(Copier):
         
     def _calc_replacement_cost(self):
         control_system_replacement_cost = (
-            self.PLC_quantities + self.sensors_cost / self.control_sensor_lifetime
+            self.PLC_quantities * self.programmable_logic_controller_cost / self.control_system_PLC_lifetime
+            + self.sensors_cost / self.control_sensor_lifetime
             )
         return control_system_replacement_cost / (365 * 24) * self.price_ratio # USD/hr
     
@@ -2015,7 +2025,7 @@ class G2RTControls(Copier):
     
     @property
     def power_kW(self):
-        return (self.control_system_ORP_energy_percycle * self.control_batch_cycle_perday +
+        return (self.control_system_energy_percycle * self.control_batch_cycle_perday +
             self.control_background_runtime_energy_perday)/24 #kW
 
 #%%
@@ -2124,7 +2134,7 @@ class G2RTSolidsSeparation(SanUnit):
         design['StainlessSteel'] = constr[0].quantity = self.stainless_steel_weight
         design['Polyethylene'] = constr[1].quantity = self.polyethylene_weight
         design['ElectricMotor'] = constr[2].quantity = self.actuator_weight *(self.user_scale_up ** 0.6)
-        design['Pump'] = constr[1].quantity = 1.*(self.user_scale_up ** 0.6)
+        design['Pump'] = constr[3].quantity = 1.*(self.user_scale_up ** 0.6)
         self.add_construction(add_cost = False)
     
     def _cost(self):
@@ -2299,7 +2309,7 @@ class G2RTBeltSeparation(SanUnit):
         constr = self.construction
         design['StainlessSteel'] = constr[0].quantity = self.stainless_steel_weight
         design['ConveyorBelt'] = constr[1].quantity = 0.07 #~0.07m equivalent to 0.7m based on 0.3m equivalent to 3m width in ecoinvent
-        design['Polyethylene'] = constr[2].quantity = self.polyethylene_weight
+        design['Polyethylene'] = constr[3].quantity = self.polyethylene_weight
         self.add_construction(add_cost=False)
         
     def _cost(self):
@@ -2436,7 +2446,10 @@ class G2RTUltrafiltration(SanUnit):
         solid_stream.imass[solids] = waste_in.imass[solids] * self.TSS_removal/100 # the removed solids
         solid_stream.imass[solubles] = waste_in.imass[solubles]*\
             solid_stream.imass['H2O']/waste_in.imass['H2O']
-        solid_stream.imass['sCOD'] += waste_in.imass['sCOD']*self.sCOD_removal/100
+        solid_stream.imass['sCOD'] = min(
+            waste_in.imass['sCOD'],
+            solid_stream.imass['sCOD'] + waste_in.imass['sCOD']*self.sCOD_removal/100,
+            )
         liquid_stream.mass = waste_in.mass-solid_stream.mass
         solid_stream.split_to(recycled_solid_stream, discharged_solid_stream, self.reject_recycle_ratio)
         # print(f"The recycled UF water flow is {solid_stream.imass['H2O']} kg/h.")

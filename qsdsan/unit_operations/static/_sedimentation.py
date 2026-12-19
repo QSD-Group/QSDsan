@@ -78,7 +78,7 @@ class Sedimentation(SludgeSeparator, Decay):
         'Single tank height': 'm',
         'Single tank width': 'm',
         'Single tank length': 'm',
-        'Single roof area': 'm2'
+        'Total roof area': 'm2'
         }
     if_capture_biogas = False
     
@@ -123,7 +123,7 @@ class Sedimentation(SludgeSeparator, Decay):
         # Adjust total mass of of the settled solids by changing water content
         sol_COD = sol.COD * sol.F_vol
         liq, sol = self._adjust_solid_water(waste, liq, sol)
-        sol._COD = sol_COD / sol.F_vol
+        sol._COD = sol_COD / sol.F_vol if sol.F_vol else 0.
 
 
     def _design(self):
@@ -136,7 +136,7 @@ class Sedimentation(SludgeSeparator, Decay):
         design['Single tank height'] = H = (V_single/(L2W*(W2H**2)))**(1/3)
         design['Single tank width'] = W = H * W2H
         design['Single tank length'] = L = W * L2W
-        design['Single roof area'] = N*L*W/(cos(self.roof_slope/180*pi))
+        design['Total roof area'] = N*L*W/(cos(self.roof_slope/180*pi))
         side_area = N*2*(L*H + W*H)
 
         # Concrete
@@ -146,7 +146,7 @@ class Sedimentation(SludgeSeparator, Decay):
 
         constr = self.construction
         constr[0].quantity = side_concrete + column_concrete
-        constr[1].quantity = (design['Single roof area']+side_area) * self.roof_unit_mass # steel
+        constr[1].quantity = (design['Total roof area']+side_area) * self.roof_unit_mass # steel
 
         self.add_construction()
 

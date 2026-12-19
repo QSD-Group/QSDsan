@@ -120,7 +120,7 @@ class Reactor(SanUnit, PressureVessel, isabstract=True):
         
     def _init_lca(self):
         for i in self.construction: i.registry.discard(i)
-        item_name = self._vessel_material.replace(' ', '_').rstrip('_316').rstrip('_304')
+        item_name = self._vessel_material.replace(' ', '_').removesuffix('_316').removesuffix('_304')
         self.construction = [
             Construction(item_name.lower(), linked_unit=self, item=item_name, quantity_unit='kg'),
             ]
@@ -144,15 +144,20 @@ class Reactor(SanUnit, PressureVessel, isabstract=True):
         wall_thickness_factor = self.wall_thickness_factor
 
         if self.N:
-            if self.V:
-                D = (4*self.V/pi/length_to_diameter)**(1/3)
-                D *= _m_to_ft # convert from m to ft
-                L = D * length_to_diameter
+            if self.V is not None:
+                if self.V == 0:
+                    D = L = 0
+                else:
+                    D = (4*self.V/pi/length_to_diameter)**(1/3)
+                    D *= _m_to_ft # convert from m to ft
+                    L = D * length_to_diameter
 
                 Design['Total volume'] = self.V*self.N
                 Design['Single reactor volume'] = self.V
                 Design['Number of reactors'] = self.N
             else:
+                if self.auxiliary:
+                    raise ValueError('`V` must be provided when `auxiliary=True`.')
                 V_reactor = V_total/self.N
                 if self.diameter:
                     D = self.diameter
@@ -167,6 +172,8 @@ class Reactor(SanUnit, PressureVessel, isabstract=True):
                 Design['Single reactor volume'] = V_reactor
                 Design['Number of reactors'] = self.N
         else:
+            if self.auxiliary:
+                raise ValueError('`N` and `V` must be provided when `auxiliary=True`.')
             N = ceil(V_total/self._Vmax)
             if N == 0:
                 V_reactor = 0
