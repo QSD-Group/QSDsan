@@ -304,7 +304,7 @@ class KineticReaction(Rxn):
         elif n == 2: return 1/(1/C0+k*t)
         else:
             g = 1 - n
-            return log((C0**g-g*k*t), base=g)
+            return (C0**g-g*k*t)**(1/g)
         
     @property
     def half_life(self):
