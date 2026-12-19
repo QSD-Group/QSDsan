@@ -230,7 +230,7 @@ class GasExtractionMembrane(SanUnit):
     def Diff(self):
         inf, = self.ins
         cmps = inf.components
-        self._Vc = np.array([cmp.Vc for cmp in cmps])
+        self._Vc = np.array([cmp.Vc for cmp in cmps])[self.idx]
         Phi = self._wc # Wilke Chang Correlation Factor 
         
         # Define the constant properties of gas
@@ -266,7 +266,7 @@ class GasExtractionMembrane(SanUnit):
     def set_prop(self, attr_name, **kwargs):
         idxr = self.indexer
         try: attr = getattr(self, attr_name)
-        except: attr = self.__dict__[attr_name] = np.zeros(len(self.chemicals))
+        except: attr = self.__dict__[attr_name] = np.zeros(len(self.GasID))
         for k, v in kwargs.items():
             attr[idxr(k)] = v
             
@@ -558,10 +558,9 @@ class GasExtractionMembrane(SanUnit):
                     
             #         #return dC
             
-            new_C_shell = C_shell + dC_shell
-            sumCp_fin = np.sum(new_C_shell, axis=1)
-            dC_shell[:] = np.diag(sumCp_init/sumCp_fin) @ new_C_shell - C_shell
-            dC[:] = np.hstack((dC_lumen, dC_shell)).flatten()
+            sum_dC_shell = np.sum(dC_shell, axis=1, keepdims=True)
+            dC_shell[:] -= (sum_dC_shell / sumCp_init) * C_shell
+            dC[:] = np.hstack((dC_lumen, dC_shell)).flatten() * 86400
             _update_dstate()
         self._ODE = dy_dt
 
