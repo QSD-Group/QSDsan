@@ -707,7 +707,7 @@ class ADMtoASM(ADMjunction):
             if ssub_cod*S_S_i_N <= ssub_n:
                 S_S = ssub_cod
                 S_ND = ssub_n
-                if S_S_i_N != 0: S_ND -= S_S*S_S_i_N # S_S.i_N should technically be zero
+                S_ND -= S_S*S_S_i_N # S_S.i_N should technically be zero
             else:
                 if isclose(ssub_cod*S_S_i_N, ssub_n, rel_tol=rtol, abs_tol=atol): 
                     S_S = ssub_cod
