@@ -147,13 +147,12 @@ class ComponentSplitter(SanUnit):
 
     def __init__(self, ID='', ins=None, outs=(), thermo=None,
                  init_with='WasteStream', split_keys=()):
+        if isinstance(split_keys, str):
+            split_keys = (split_keys,)
         if not split_keys:
             raise ValueError('`split_keys` cannot be empty.')
 
-        if isinstance(split_keys, str):
-            self._N_outs = 2
-        else:
-            self._N_outs = len(split_keys) + 1
+        self._N_outs = len(split_keys) + 1
         SanUnit.__init__(self, ID, ins, outs, thermo, init_with)
 
         self._split_keys = split_keys
@@ -165,6 +164,8 @@ class ComponentSplitter(SanUnit):
 
 
     def _run(self):
+        for s in self.outs[:-1]:
+            s.empty()
         last = self.outs[-1]
         last.mix_from(self.ins)
 
@@ -206,7 +207,7 @@ class ComponentSplitter(SanUnit):
         if isinstance(i, str):
             i = (i,)
 
-        if len(i) != len(self.outs):
+        if len(i) != len(self.outs) - 1:
             raise ValueError('Size of `split_keys` cannot be changed after initiation.')
 
         self._split_keys = i

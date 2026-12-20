@@ -204,17 +204,15 @@ class CombinedHeatPower(SanUnit, Facility):
     def __init__(self, ID='', ins=None, outs=(), thermo=None, init_with='WasteStream',
                  include_construction=True, unit_CAPEX=1225, CHP_type='Fuel cell',
                  combustion_eff=0.8, combined_eff=None,
-                 system=None, supplement_power_utility=False, F_BM={'CHP': 1.}):
+                 system=None, supplement_power_utility=False, F_BM=None):
+        F_BM = {'CHP': 1.} if F_BM is None else dict(F_BM)
         SanUnit.__init__(self, ID, ins, outs, thermo, init_with, F_BM=F_BM, include_construction=include_construction)
         self.unit_CAPEX = unit_CAPEX
         self.CHP_type = CHP_type
         self.combustion_eff = combustion_eff
         self.combined_eff = combined_eff
-        self.system = None
         self.supplement_power_utility = supplement_power_utility
-        self._sys_heating_utilities = ()
-        self._sys_steam_utilities = ()
-        self._sys_power_utilities = ()
+        self.system = system
         
     def _init_lca(self):
         self.construction = [
@@ -279,8 +277,11 @@ class CombinedHeatPower(SanUnit, Facility):
             return H_supp-react(flow)
         # Initial lower and upper bounds for the solver
         lb = 0
-        ub = react()/cmps.CH4.LHV*2
-        if H_deficit_at_natural_gas_flow(0) > 0: # energy in the feeds is not enough
+        H_feed_0 = self.H_net_feeds_no_natural_gas
+        if H_supp - H_feed_0 > 0: # energy in the feeds is not enough
+            ub = max(H_feed_0, H_supp)/cmps.CH4.LHV*2
+            if ub <= 0:
+                ub = 1.0
             while H_deficit_at_natural_gas_flow(ub) > 0: # increase bounds if not enough energy
                 lb = ub
                 ub *= 2
@@ -290,7 +291,7 @@ class CombinedHeatPower(SanUnit, Facility):
                 checkbounds=False)
             H_net_feeds = react(natural_gas_flow)
         else: # enough energy in the feed, set natural_gas_flow to 0
-            H_net_feeds = react(0)
+            H_net_feeds = H_feed_0
 
         # Update heating utilities
         self.steam_utilities = HeatUtility.sum_by_agent(sum(self.sys_steam_utilities.values(), []))
@@ -490,4 +491,4 @@ class CombinedHeatPower(SanUnit, Facility):
         Total energy needs of the system in kJ/hr,
         already divided by the combustion/combined efficiency.
         '''
-        return self.H_heating_needs + self.H_power_needs
+        return self.H_steam_needs + self.H_power_needs
