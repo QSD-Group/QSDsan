@@ -119,7 +119,6 @@ class mSCWOGasModule(IsothermalCompressor):
         
     
     def _init_lca(self):
-        self.include_construction = True
         self.construction = [
             Construction('compressor_4kW', linked_unit=self, 
                          item='Compressor_4kW', 
@@ -457,7 +456,7 @@ class mSCWOConcentratorModule(SanUnit):
         #Calculate N2O and CH4 emissions
         tot_COD_g = (ro_waste_in.COD * ro_waste_in.F_vol +
                      mscwo_liquid_in.COD * mscwo_liquid_in.F_vol +
-                     mscwo_ash_in.COD * mscwo_ash_in.F_vol)
+                     mscwo_ash_in.composite('COD', flow=True) * 1e3)
         CH4.imass['CH4'] = drying_CH4_to_air = \
             self.drying_CH4_emissions * self.carbon_COD_ratio * tot_COD_g / 1000 # kg CH4 /hr
         tot_NH3_in = (ro_waste_in.imass['NH3'] +

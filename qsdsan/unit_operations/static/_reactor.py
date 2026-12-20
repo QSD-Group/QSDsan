@@ -190,7 +190,13 @@ class Reactor(SanUnit, PressureVessel, isabstract=True):
             Design['Single reactor volume'] = V_reactor
             Design['Number of reactors'] = N
 
-        Design.update(self._vessel_design(P, D, L))
+        if D == 0 or L == 0:
+            Design['Diameter'] = 0.
+            Design['Length'] = 0.
+            Design['Wall thickness'] = 0.
+            Design['Weight'] = 0.
+        else:
+            Design.update(self._vessel_design(P, D, L))
         if wall_thickness_factor == 1: pass
         elif wall_thickness_factor < 1:
             raise DesignError('wall_thickness_factor must be larger than 1')
