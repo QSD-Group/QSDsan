@@ -118,7 +118,7 @@ class Junction(SanUnit):
 
         # Check if all upstream components are converted
         RXsum = RX.sum(axis=0)
-        if np.where(RXsum!=-1)[0].any():
+        if np.where(RXsum!=-1)[0].size:
             index = np.where(RXsum!=-1)[0][0]
             raise ValueError(f'Conversion for Component "{cmps_in.IDs[index]}" '
                              f'is {abs(RXsum[index])}, not 100%.')
@@ -3086,16 +3086,16 @@ class mASM2dtoADM1p(A1junction):
                     adm_vals -= fraction_dissolve * X_MgCO3 * mgc_sto
                 if adm_vals[9] < 0:
                     adm_vals[9] = 0
-            if S_IN < 0:
+            if adm_vals[in_idx] < 0:
                 xn_mmp = sum(adm_vals[_mmp_idx] * mmp_in)
                 if xn_mmp > 0:
-                    fraction_dissolve = max(0, min(1, - S_IN / xn_mmp))
+                    fraction_dissolve = max(0, min(1, - adm_vals[in_idx] / xn_mmp))
                     adm_vals -= fraction_dissolve * X_struv * struv_sto
-                    X_struv = adm_vals[_mmp_idx[0]]
-            if S_IP < 0:
+                    X_struv = adm_vals[_mmp_idx[1]]
+            if adm_vals[ip_idx] < 0:
                 xp_mmp = sum(adm_vals[_mmp_idx] * mmp_ip)
                 if xp_mmp > 0:
-                    fraction_dissolve = max(0, min(1, - S_IP / xp_mmp))
+                    fraction_dissolve = max(0, min(1, - adm_vals[ip_idx] / xp_mmp))
                     adm_vals -= fraction_dissolve * X_struv * struv_sto
                     adm_vals -= fraction_dissolve * X_newb * newb_sto
                     adm_vals -= fraction_dissolve * X_ACP * acp_sto
