@@ -365,8 +365,11 @@ class ActivatedSludgeProcess(SanUnit):
             was_dct[active_biomass[0].ID] = X_a_w_conc
         eff.set_flow_by_concentration(
             flow_tot=Q_eff, concentrations=eff_dct, units=('L/d', 'mg/L'))
-        was.set_flow_by_concentration(
-            flow_tot=Q_was, concentrations=was_dct, units=('L/d', 'mg/L'))
+        if Q_was:
+            was.set_flow_by_concentration(
+                flow_tot=Q_was, concentrations=was_dct, units=('L/d', 'mg/L'))
+        else:
+            was.empty()
 
         # Assume all non-active solids (including inorganic solids) go to sludge
         X_i = set(cmps.solids).difference(set(active_biomass))

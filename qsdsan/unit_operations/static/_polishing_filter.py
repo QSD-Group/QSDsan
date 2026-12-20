@@ -22,6 +22,7 @@ from ... import SanStream, SanUnit, Stream
 from ...utils import (
     auom,
     compute_stream_COD,
+    get_bmp_stoichiometry,
     get_digestion_rxns,
     default_component_dict,
     calculate_excavation_volume,
@@ -209,6 +210,7 @@ class PolishingFilter(SanUnit):
 
         # Initialize the attributes
         ID = self.ID
+        self._recir_ratio = None
         self._inf_raw = self.ins[0].copy(f'{ID}_inf_raw')
         self._inf = self._inf_raw.copy(f'{ID}_inf')
         hx_in = Stream(f'{ID}_hx_in')
@@ -226,19 +228,26 @@ class PolishingFilter(SanUnit):
         xcmp_ID = self._xcmp.ID
         BD = self.biodegradability
 
-        self._growth_rxns = growth_rxns = \
+        self._growth_rxns = \
             get_digestion_rxns(self.components, 0., X_growth, xcmp_ID, BD)
         if self.filter_type == 'anaerobic':
             self._decomp_rxns = get_digestion_rxns(
                 self.components, X_decomp, 0., xcmp_ID, BD)
         else: # aerobic
             decomp_rxns = []
-            get = getattr
-            chems = self.chemicals
-            if growth_rxns:
-                for chem_ID in growth_rxns.reactants:
+            if X_decomp:
+                get = getattr
+                chems = self.chemicals
+                bd_dct = dict.fromkeys(self.components.IDs, BD) \
+                    if isinstance(BD, (int, float)) else BD
+                for cmp in self.components:
+                    chem_ID = cmp.ID
+                    if chem_ID == xcmp_ID:
+                        continue
+                    bd = bd_dct.get(chem_ID, 0.)
+                    if not bd or not get_bmp_stoichiometry(cmp).get(chem_ID):
+                        continue
                     rxn = get(chems, chem_ID).get_combustion_reaction()
-                    bd = BD if isinstance(BD, (int, float)) else BD.get(chem_ID, 0.)
                     rxn.X *= X_decomp * bd
                     decomp_rxns.append(rxn)
             self._decomp_rxns = PRxn(decomp_rxns) if decomp_rxns else []
