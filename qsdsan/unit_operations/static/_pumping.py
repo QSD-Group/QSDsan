@@ -920,10 +920,54 @@ def wwtpump(ID, ins=(), prefix='', pump_type='', Q_mgd=None, add_inputs=(),
             include_OM_cost=False, F_BM=default_F_BM, lifetime=default_equipment_lifetime,
             **kwargs):
     '''
-    Handy decorator to add a :class:`~.WWTpump` as an attribute of
+    Handy decorator to attach a :class:`~.WWTpump` as an auxiliary unit of
     a :class:`qsdsan.SanUnit`.
 
-    Refer to class:`WWTpump` for the parameters needed for using this decorator.
+    Each instance of the decorated unit receives its own :class:`~.WWTpump`
+    registered in ``auxiliary_unit_names`` under ``f'{ID}_pump'``, simulated
+    during ``_cost`` so its purchase costs, installed costs, and power utility
+    automatically roll up into the host unit. Any non-zero pump ``add_OPEX``
+    entries (when ``include_OM_cost=True``) are merged into the host unit's
+    ``add_OPEX``.
+
+    Parameters
+    ----------
+    ID : str
+        Suffix for the auxiliary pump attribute (``f'{ID}_pump'``) and its
+        internal unit ID (``f'.{unit.ID}_{ID}'``).
+    ins : callable, int, stream, str, or tuple, optional
+        Specifies the stream feeding the pump per host instance:
+
+        - Empty tuple / ``None`` (default): uses ``unit.ins[0]``.
+        - ``int``: uses ``unit.ins[ins]``.
+        - ``callable``: called with the host unit instance (e.g.,
+          ``lambda u: u.outs[0]`` for an effluent pump).
+        - Stream or stream ID: bound via ``proxy()`` when available.
+
+    Refer to :class:`WWTpump` for the remaining parameters.
+
+    Examples
+    --------
+    >>> import qsdsan as qs
+    >>> from qsdsan.utils import create_example_wwt_components
+    >>> from qsdsan.unit_operations import wwtpump
+    >>> qs.main_flowsheet.clear()
+    >>> cmps = create_example_wwt_components()
+    >>> @wwtpump('feed', pump_type='lift', add_inputs=(1, 10))
+    ... class PassThrough(qs.SanUnit):
+    ...     _N_ins = 1
+    ...     _N_outs = 1
+    ...     def _run(self):
+    ...         self.outs[0].copy_like(self.ins[0])
+    >>> ws = qs.WasteStream('ws_wwtpump_doc', H2O=100, units='m3/hr')
+    >>> U = PassThrough('U_doc', ins=ws)
+    >>> U.simulate()
+    >>> U.feed_pump in U.auxiliary_units
+    True
+    >>> round(U.baseline_purchase_costs['Feed pump - Pump'], 2)
+    255452.14
+    >>> round(U.power_utility.consumption, 3)
+    1.623
 
     See Also
     --------
@@ -943,9 +987,34 @@ def wwtpump(ID, ins=(), prefix='', pump_type='', Q_mgd=None, add_inputs=(),
                                 include_OM_cost, F_BM, lifetime, **kwargs)
 
 
+def _resolve_pump_stream(unit, ins_spec):
+    if callable(ins_spec):
+        src = ins_spec(unit)
+    elif ins_spec is None or (isinstance(ins_spec, (tuple, list)) and len(ins_spec) == 0):
+        src = unit.ins[0]
+    elif isinstance(ins_spec, int):
+        src = unit.ins[ins_spec]
+    else:
+        src = ins_spec
+    if isinstance(src, (tuple, list)):
+        if len(src) == 1:
+            src = src[0]
+        else:
+            raise ValueError(f'WWTpump accepts a single inlet stream, got {len(src)}.')
+    if isinstance(src, str):
+        src = qs.main_flowsheet.stream.search(src)
+    return src if src is not None and hasattr(src, 'proxy') else None
+
+
 def add_pump(cls, ID, ins, prefix, pump_type, Q_mgd, add_inputs,
              capacity_factor, include_pump_cost, include_building_cost,
              include_OM_cost, F_BM, lifetime, **kwargs):
+    attr_name = f'{ID}_pump'
+    label = attr_name.capitalize().replace('_', ' ')
+    aux_names = tuple(getattr(cls, 'auxiliary_unit_names', ()))
+    if attr_name not in aux_names:
+        cls.auxiliary_unit_names = (*aux_names, attr_name)
+
     orig_init = cls.__init__
     @functools.wraps(orig_init)
     def __init__(self, *args, **init_kwargs):
@@ -953,15 +1022,39 @@ def add_pump(cls, ID, ins, prefix, pump_type, Q_mgd, add_inputs,
         if getattr(self, 'system', None):
             if not qs.main_flowsheet is self.system.flowsheet:
                 qs.main_flowsheet.set_flowsheet(self.system.flowsheet)
-        pump_ID = f'{self.ID}_{ID}' if self.ID else ID
+        src = _resolve_pump_stream(self, ins)
+        pump_ins = src.proxy() if src is not None else None
+        pump_ID = f'.{self.ID}_{ID}' if self.ID else f'.{ID}'
         pump = WWTpump(
-            pump_ID, ins=ins,
+            pump_ID, ins=pump_ins,
             prefix=prefix, pump_type=pump_type, Q_mgd=Q_mgd, add_inputs=add_inputs,
             capacity_factor=capacity_factor,
             include_pump_cost=include_pump_cost,
             include_building_cost=include_building_cost,
             include_OM_cost=include_OM_cost,
             F_BM=F_BM, lifetime=lifetime, **kwargs)
-        setattr(self, f'{ID}_pump', pump)
+        setattr(self, attr_name, pump)
     cls.__init__ = __init__
+
+    orig_cost = getattr(cls, '_cost', None)
+    has_orig_cost = bool(orig_cost)
+    def _cost(self, *args, **cost_kwargs):
+        if has_orig_cost:
+            orig_cost(self, *args, **cost_kwargs)
+        pump = getattr(self, attr_name)
+        src = _resolve_pump_stream(self, ins)
+        if src is not None and getattr(pump._ins[0], '_source', None) is not src:
+            pump._ins[0] = src.proxy()
+        pump.simulate()
+        opex_prefix = f'{label} - '
+        opex = {k: v for k, v in (getattr(self, 'add_OPEX', None) or {}).items()
+                if not k.startswith(opex_prefix)}
+        for k, v in (pump.add_OPEX or {}).items():
+            if v:
+                opex[f'{opex_prefix}{k}'] = v
+        if opex or getattr(self, 'add_OPEX', None):
+            self.add_OPEX = opex
+    if has_orig_cost:
+        _cost = functools.wraps(orig_cost)(_cost)
+    cls._cost = _cost
     return cls

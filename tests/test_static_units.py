@@ -21,6 +21,7 @@ __all__ = (
     'test_wwtpump_design_methods_respect_zero_and_none_q_mgd',
     'test_sludge_pump_cost_without_design',
     'test_wwtpump_decorator_creates_per_instance_pumps_and_handles_system_flowsheet',
+    'test_belt_thickener_power_consumption',
     'test_sludge_thickening_denom_nonpositive_skips',
     'test_sludge_thickening_mc_at_split_empty_sludge',
     'test_sludge_centrifuge_sizing_zero_and_large_remainder',
@@ -130,16 +131,82 @@ def test_wwtpump_decorator_creates_per_instance_pumps_and_handles_system_flowshe
     qs, _ = _setup_wwt()
     from qsdsan.unit_operations import wwtpump
 
-    @wwtpump('feed', pump_type='lift', Q_mgd=0.5, add_inputs=(1, 10))
+    @wwtpump('feed', pump_type='lift', add_inputs=(1, 10), include_OM_cost=True)
+    @wwtpump('eff', ins=lambda u: u.outs[0], pump_type='lift', add_inputs=(1, 10))
     class _UnitWithPump(qs.SanUnit):
         _N_ins = 1
         _N_outs = 1
 
-    u1 = _UnitWithPump('U1', ins=qs.WasteStream('u1_in', H2O=10, units='m3/hr'))
-    u2 = _UnitWithPump('U2', ins=qs.WasteStream('u2_in', H2O=10, units='m3/hr'))
+        def _run(self):
+            self.outs[0].copy_like(self.ins[0])
+
+    # Instant connection and delayed connection with different flows.
+    ws1 = qs.WasteStream('u1_in', H2O=100, units='m3/hr')
+    u1 = _UnitWithPump('U1', ins=ws1)
+    u2 = _UnitWithPump('U2')
+    ws2 = qs.WasteStream('u2_in', H2O=200, units='m3/hr')
+    ws2 - u2
+
     assert u1.feed_pump is not u2.feed_pump
     assert u1.feed_pump.ID == 'U1_feed'
     assert u2.feed_pump.ID == 'U2_feed'
+    assert u1.feed_pump in u1.auxiliary_units
+    assert u1.eff_pump in u1.auxiliary_units
+    assert u1.feed_pump.ID not in {u.ID for u in qs.main_flowsheet.unit}
+
+    u1.simulate()
+    u2.simulate()
+    assert_allclose(
+        u1.baseline_purchase_costs['Feed pump - Pump'],
+        u1.feed_pump.baseline_purchase_costs['Pump'],
+    )
+    assert_allclose(
+        u1.baseline_purchase_costs['Eff pump - Pump'],
+        u1.eff_pump.baseline_purchase_costs['Pump'],
+    )
+    assert_allclose(
+        u1.installed_costs['Feed pump - Pump'],
+        u1.feed_pump.installed_costs['Pump'],
+    )
+    assert_allclose(
+        u1.power_utility.consumption,
+        u1.feed_pump.power_utility.consumption + u1.eff_pump.power_utility.consumption,
+    )
+    assert u1.add_OPEX['Feed pump - Pump operating'] > 0.
+    assert u1.add_OPEX['Feed pump - Pump maintenance'] > 0.
+    assert u2.baseline_purchase_costs['Feed pump - Pump'] > u1.baseline_purchase_costs['Feed pump - Pump']
+    assert u2.power_utility.consumption > u1.power_utility.consumption
+    assert u1.ins[0] is ws1
+    assert ws1.source is None
+
+    # Exercise int, 1-tuple, stream-ID str, invalid multi-stream tuple, and custom _cost.
+    @wwtpump('by_idx', ins=0, pump_type='lift', add_inputs=(1, 10))
+    @wwtpump('by_tuple', ins=(ws1,), pump_type='lift', add_inputs=(1, 10))
+    @wwtpump('by_id', ins='u1_in', pump_type='lift', add_inputs=(1, 10))
+    class _UnitWithCost(qs.SanUnit):
+        _N_ins = 1
+        _N_outs = 1
+
+        def _run(self):
+            self.outs[0].copy_like(self.ins[0])
+
+        def _cost(self):
+            self.baseline_purchase_costs['Tank'] = 1000.
+
+    u_cost = _UnitWithCost('U_cost', ins=ws1.copy('uc_in'))
+    u_cost.simulate()
+    assert u_cost.baseline_purchase_costs['Tank'] == 1000.
+    assert 'By idx pump - Pump' in u_cost.baseline_purchase_costs
+    assert 'By tuple pump - Pump' in u_cost.baseline_purchase_costs
+    assert 'By id pump - Pump' in u_cost.baseline_purchase_costs
+
+    @wwtpump('bad', ins=(ws1, ws2), pump_type='lift', add_inputs=(1, 10))
+    class _UnitBadIns(qs.SanUnit):
+        _N_ins = 1
+        _N_outs = 1
+
+    with pytest.raises(ValueError, match='single inlet stream'):
+        _UnitBadIns('U_bad', ins=ws1.copy('ub_in'))
 
     # Also exercise the flowsheet-switching branch when self.system is set.
     orig_fs = qs.main_flowsheet.ID
@@ -163,6 +230,30 @@ def test_wwtpump_decorator_creates_per_instance_pumps_and_handles_system_flowshe
         assert qs.main_flowsheet.ID == other_fs.ID
     finally:
         qs.main_flowsheet.set_flowsheet(orig_fs)
+
+
+def test_belt_thickener_power_consumption():
+    qs, _ = _setup_wwt()
+    from qsdsan.unit_operations import BeltThickener
+
+    ws_empty = qs.WasteStream('ws_bt_empty')
+    bt_skip = BeltThickener('BT_skip', ins=ws_empty, outs=('eff_s', 'sl_s'), solids=('X', 'X_inert'))
+    bt_skip._run()
+    bt_skip._design()
+    bt_skip._cost()
+    assert bt_skip.SKIPPED is True
+    assert bt_skip.power_utility.consumption == 0.
+
+    ws = qs.WasteStream('ws_bt', H2O=150, X=0.75, X_inert=0.3, units='m3/hr')
+    bt = BeltThickener('BT_run', ins=ws, outs=('eff_r', 'sl_r'), solids=('X', 'X_inert'))
+    bt.simulate()
+    assert bt.SKIPPED is False
+    expected_total = (
+        bt.power_demand * bt.N_thickener
+        + bt.effluent_pump.power_utility.consumption
+        + bt.sludge_pump.power_utility.consumption
+    )
+    assert_allclose(bt.power_utility.consumption, expected_total)
 
 
 def test_sludge_thickening_denom_nonpositive_skips():
