@@ -45,6 +45,19 @@ def _coagulation_mass_balance(S_out, S_in, Pme, Fmax, Fmin, ka):
     '''
     return Fmax/ka * (exp(-ka*S_out) - exp(-ka*S_in)) + Fmin*(S_in - S_out) - Pme
 
+def _solve_coagulation(S_in, Pme, Fmax, Fmin, ka):
+    '''Solve equilibrium soluble concentration after coagulation within [0, S_in].'''
+    if S_in <= 0:
+        return 0.
+    if Pme <= 0:
+        return S_in
+    if _coagulation_mass_balance(0., S_in, Pme, Fmax, Fmin, ka) <= 0:
+        return 0.
+    return flx.IQ_interpolation(
+        _coagulation_mass_balance, 0., S_in,
+        args=(S_in, Pme, Fmax, Fmin, ka),
+    )
+
 def _precipitation_mass_balance(SP, Me_in, SP_in, Ksp_mass, x, y, i, j, alpha):
     '''
     Precipitation mass balance at equilibrium.
@@ -230,10 +243,11 @@ class MetalDosage(SanUnit):
         return self._stoichio
     @P_precipitation_stoichiometry.setter
     def P_precipitation_stoichiometry(self, stoichio):
+        stoichio = dict(stoichio)
         metalP = stoichio.pop(self.metalP_ID, 1)
         if metalP != 1:
             stoichio = {k: v/metalP for k,v in stoichio.items()}
-        stoichio[self.metalP_ID] = metalP
+        stoichio[self.metalP_ID] = 1
         self._stoichio = stoichio
         self._Me_stoi = -stoichio[self.metal_ID]
         self._SP_stoi = -stoichio[self.orthoP_ID]
@@ -380,18 +394,14 @@ class MetalDosage(SanUnit):
         SS_in, XS_in, SI_in, XI_in = out.conc[self._org_idx]
         fcol = self.colloidal_fraction
         Scol_in = SS_in * fcol
-        if Scol_in > 0:
-            Scol = flx.IQ_interpolation(_coagulation_mass_balance, 0, Scol_in, args=(
-                Scol_in, self._Pme, self._Fmax_ss, self._Fmin_ss, self._ka_ss
-                ))
-        else: Scol = 0
+        Scol = _solve_coagulation(
+            Scol_in, self._Pme, self._Fmax_ss, self._Fmin_ss, self._ka_ss
+        )
         XS = XS_in + (Scol_in - Scol)
         SS = SS_in - (Scol_in - Scol)
-        if SI_in > 0:
-            SI = flx.IQ_interpolation(_coagulation_mass_balance, 0, SI_in, args=(
-                SI_in, self._Pme, self._Fmax_si, self._Fmin_si, self._ka_si            
-                ))
-        else: SI = 0
+        SI = _solve_coagulation(
+            SI_in, self._Pme, self._Fmax_si, self._Fmin_si, self._ka_si
+        )
         XI = XI_in + (SI_in - SI)
         out.mass[[*self._cmps_idx, *self._org_idx]] = \
             [c*Q*1e-3 for c in [Me, SP, MeP, SS, XS, SI, XI]]
@@ -450,24 +460,10 @@ class MetalDosage(SanUnit):
             return sp
         
         def solve_ss(SS_in):
-            try:
-                ss = flx.IQ_interpolation(
-                    _coagulation_mass_balance, 0, SS_in, args=(
-                    SS_in, Pme, Fmax_ss, Fmin_ss, ka_ss
-                    ))
-            except:
-                ss = SS_in
-            return ss
+            return _solve_coagulation(SS_in, Pme, Fmax_ss, Fmin_ss, ka_ss)
         
         def solve_si(SI_in):
-            try:
-                si = flx.IQ_interpolation(
-                    _coagulation_mass_balance, 0, SI_in, args=(
-                    SI_in, Pme, Fmax_si, Fmin_si, ka_si
-                    ))
-            except:
-                si = SI_in
-            return si
+            return _solve_coagulation(SI_in, Pme, Fmax_si, Fmin_si, ka_si)
             
         def yt(t, QC_ins, dQC_ins):
             Q_ins = QC_ins[:, -1]

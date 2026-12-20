@@ -169,9 +169,9 @@ class AnMBR(SanUnit):
     _cas_per_tank_spare = 2
 
     _mod_surface_area = {
-        'hollow fiber': 370,
-        'flat sheet': 1.45/_ft2_to_m2,
-        'multi-tube': 32/_ft2_to_m2
+        'hollow fiber': 370*_ft2_to_m2,
+        'flat sheet': 1.45,
+        'multi-tube': 32
         }
 
     _mod_per_cas = None
@@ -220,7 +220,7 @@ class AnMBR(SanUnit):
     T_air = 17 + 273.15
     T_earth = 10 + 273.15
     # Heat transfer coefficients, all in W/m2/°C
-    heat_transfer_coeff=dict(wall=0.7, floor=1.7, ceiling=0.95),
+    heat_transfer_coeff=dict(wall=0.7, floor=1.7, ceiling=0.95)
 
     # Costs
     excav_unit_cost = (8+0.3) / 27 # $/ft3, 27 is to convert from $/yd3
@@ -420,19 +420,18 @@ class AnMBR(SanUnit):
         N_cas_min, N_cas_max = self.cas_per_tank_range
 
         mod_per_cas, cas_per_tank = N_mod_min, N_cas_min
+        self._mod_per_cas, self._cas_per_tank = mod_per_cas, cas_per_tank
 
-        J = self.J
-        while J > self.J_max:
+        while self.J > self.J_max:
             mod_per_cas += 1
-            if mod_per_cas == N_mod_max + 1:
-                if cas_per_tank == N_cas_max + 1:
+            if mod_per_cas > N_mod_max:
+                if cas_per_tank >= N_cas_max:
                     self.N_train += 1
                     mod_per_cas, cas_per_tank = N_mod_min, N_cas_min
                 else:
                     cas_per_tank += 1
                     mod_per_cas = N_mod_min
-
-        self._mod_per_cas, self._cas_per_tank = mod_per_cas, cas_per_tank
+            self._mod_per_cas, self._cas_per_tank = mod_per_cas, cas_per_tank
 
 
     # Called by _run
@@ -444,6 +443,8 @@ class AnMBR(SanUnit):
             Q_cross_flow = 53.5 * self.v_cross_flow
             Q_R_cmh = self.N_mod_tot * Q_cross_flow # total retentate flow rate, [m3/hr]
             Q_R_mgd = Q_R_cmh * _cmh_to_mgd # [mgd]
+        else:
+            Q_R_mgd = 0.
 
         Q_mgd, recir_ratio = self.Q_mgd, self.recir_ratio
         if Q_mgd*recir_ratio >= Q_R_mgd:
@@ -457,7 +458,7 @@ class AnMBR(SanUnit):
         if self.add_GAC:
             Q_upflow_req = (self.v_GAC/_ft_to_m) * \
                 self.L_membrane_tank*self.W_tank*self.N_train * 24 * _ft3_to_gal / 1e6
-            Q_IR_add_mgd = max(0, (Q_mgd+Q_IR_mgd)-Q_upflow_req)
+            Q_IR_add_mgd = max(0, Q_upflow_req-(Q_mgd+Q_IR_mgd))
             Q_IR_mgd += Q_IR_add_mgd
             self._recir_ratio = Q_IR_mgd / Q_mgd
 
@@ -552,8 +553,8 @@ class AnMBR(SanUnit):
 
         if self.membrane_configuration == 'submerged':
             VWC_membrane_tank, VSC_membrane_tank, VWC_well, VSC_well = \
-                self._design_membrane_tank(self, D, N_train, W_N_trains,
-                                           self.L_membrane_tank)
+                self._design_membrane_tank(D, N_train, W_N_trains,
+                                           self.L_membrane_tank, t_wall, t_slab)
         else:
             VWC_membrane_tank, VSC_membrane_tank, VWC_well, VSC_well = 0., 0., 0., 0.
 
@@ -567,12 +568,12 @@ class AnMBR(SanUnit):
         # Excavation volume for the reactor and membrane tanks, [ft3]
         VEX_tanks = calculate_excavation_volume(
             L=(W_dist+L_CSTR+W_eff+L_membrane_tank),
-            W=W_N_trains, D=D_tank, excav_slope=SL, constr_acess=CA)
+            W=W_N_trains, D=D_tank, excav_slope=SL, constr_access=CA)
 
         # Excavation volume for pump/blower building, [ft3]
         VEX_PBB = calculate_excavation_volume(
             L=(W_PB+W_BB),
-            W=W_N_trains, D=D_tank, excav_slope=SL, constr_acess=CA)
+            W=W_N_trains, D=D_tank, excav_slope=SL, constr_access=CA)
 
         VEX = VEX_tanks + VEX_PBB
 
@@ -695,7 +696,7 @@ class AnMBR(SanUnit):
                 setattr(self, f'{i}_pump', pump)
 
         pipe_ss, pump_ss, hdpe = 0., 0., 0.
-        for i in (*pumps, 'AF', 'AeF'):
+        for i in pumps:
             p = getattr(self, f'{i}_pump')
             if p == None: continue
             p.simulate()
@@ -720,7 +721,9 @@ class AnMBR(SanUnit):
         C['Slab concrete'] = VSC * self.slab_concrete_unit_cost
 
         # Membrane
-        C['Membrane'] = self.membrane_unit_cost * D['Membrane'] / _ft2_to_m2
+        C['Membrane'] = (
+            self.membrane_unit_cost * self.N_mod_tot * self.mod_surface_area / _ft2_to_m2
+        )
 
         # GAC
         C['GAC'] = self.GAC_price * D['GAC']
@@ -771,8 +774,8 @@ class AnMBR(SanUnit):
             A_W *= N_train * _ft2_to_m2
             A_F *= N_train * _ft2_to_m2
             loss = coeff['wall'] * (T-self.T_air) * A_W # [W]
-            loss += coeff['floor'] * (T-self.T_earth) # [W]
-            loss += coeff['ceiling'] * (T-self.T_air) # [W]
+            loss += coeff['floor'] * (T-self.T_earth) * A_F # [W]
+            loss += coeff['ceiling'] * (T-self.T_air) * A_F # [W]
             loss *= 60*60/1e3 # W (J/s) to kJ/hr
         
         # Stream heating
@@ -908,7 +911,7 @@ class AnMBR(SanUnit):
     @mod_per_cas_range.setter
     def mod_per_cas_range(self, i):
         self._mod_per_cas_range[self.membrane_type] = \
-            tuple(floor(i[0]), floor(i[1]))
+            (floor(i[0]), floor(i[1]))
 
     @property
     def mod_per_cas(self):
@@ -926,7 +929,7 @@ class AnMBR(SanUnit):
         return self._cas_per_tank_range
     @cas_per_tank_range.setter
     def cas_per_tank_range(self, i):
-        self._cas_per_tank_range = tuple(floor(i[0]), floor(i[1]))
+        self._cas_per_tank_range = (floor(i[0]), floor(i[1]))
 
     @property
     def cas_per_tank(self):
@@ -1036,7 +1039,7 @@ class AnMBR(SanUnit):
         (optional).
         '''
         if self.include_degassing_membrane:
-            return ceil(self.Q_cmd/24/30) # assume each can hand 30 m3/d of influent
+            return ceil(self.Q_cmd/24/30) # assume each can handle 30 m3/hr of influent
         return 0
 
     @property
@@ -1297,7 +1300,9 @@ class AnMBR(SanUnit):
                     raise ValueError('`biodegradability` should be within [0, 1], '
                                      f'the input value for chemical "{k}" is '
                                      'outside the range.')
-            self._biodegradability = dict.fromkeys(self.chemicals.IDs, i).update(i)
+            bd = dict.fromkeys(self.chemicals.IDs, 0.)
+            bd.update(i)
+            self._biodegradability = bd
         self._refresh_rxns()
 
     @property
