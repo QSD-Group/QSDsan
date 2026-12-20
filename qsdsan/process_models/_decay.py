@@ -153,7 +153,7 @@ class Decay:
         else:
             N2O.empty()
             
-        treated._COD = _COD*waste.F_vol*(1-COD_removal)/treated.F_vol
+        treated._COD = _COD*waste.F_vol*(1-COD_removal)/treated.F_vol if treated.F_vol > 0 else 0.
 
 
     @staticmethod
