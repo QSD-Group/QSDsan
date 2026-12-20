@@ -111,7 +111,7 @@ class ESAP(SanUnit):
         self._dstate = self._state * 0.
         self._recovery_matrix = np.zeros_like(self._state)
         self._loss_matrix = np.zeros_like(self._state)
-        self._remaining_matrix = np.zeros_like(self._state)
+        self._remaining_matrix = np.ones_like(self._state)
 
         for component, recovery_fraction in self.recovery.items():
             idx = components.index(component)

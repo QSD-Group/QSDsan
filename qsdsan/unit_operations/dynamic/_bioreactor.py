@@ -1233,7 +1233,8 @@ class PFR(SanUnit):
         rcy = self.internal_recycles
         Q_internal = np.zeros(self.N_tanks_in_series)
         for i_from, i_to, qr in rcy:
-            Q_internal[i_to: i_from+1] += qr
+            if i_from >= i_to: Q_internal[i_to: i_from+1] += qr
+            else: Q_internal[i_from+1: i_to] -= qr
         self._Qs[:] = np.dot([ws.F_vol*24 for ws in self.ins], f_in).cumsum() + Q_internal
         
         self._state = y.flatten()
@@ -1291,7 +1292,8 @@ class PFR(SanUnit):
         DOsat = self.DO_sat
         Q_internal = np.zeros(N)
         for i_from, i_to, qr in rcy:
-            Q_internal[i_to: i_from+1] += qr
+            if i_from >= i_to: Q_internal[i_to: i_from+1] += qr
+            else: Q_internal[i_from+1: i_to] -= qr
 
         if self._model is None:
             warn(f'{self.ID} was initialized without a suspended growth model, '
