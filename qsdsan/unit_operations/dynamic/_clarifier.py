@@ -169,7 +169,7 @@ class FlatBottomCircularClarifier(SanUnit):
         elif design_influent_TSS != None and design_influent_flow != None:
             self._A = (design_influent_TSS*design_influent_flow)/(design_solids_loading_rate*1000) # 1000 in denominator for unit conversion
         else:
-            RuntimeError('Either surface_area, or design_influent_TSS and design_influent_flow expected from user')
+            raise RuntimeError('Either surface_area, or design_influent_TSS and design_influent_flow expected from user')
         
         self._V = self._A * height
         self._hj = height/N_layer
@@ -396,18 +396,33 @@ class FlatBottomCircularClarifier(SanUnit):
         self._dstate = self._state * 0.
         if TSS_in != 0: self._X_comp = QCs[:-1] * x / TSS_in
 
+    def _effective_flows(self, Q_in):
+        '''Return (Q_e, Q_ras, Q_was) scaled consistently so outflows sum to Q_in.'''
+        if Q_in <= 0:
+            return 0.0, 0.0, 0.0
+        Q_ras, Q_was = self._Qras, self._Qwas
+        Q_s = Q_ras + Q_was
+        if Q_s > Q_in:
+            scale = Q_in / Q_s
+            return 0.0, Q_ras * scale, Q_was * scale
+        return Q_in - Q_s, Q_ras, Q_was
+
     def _update_state(self):
         arr = self._state
         x = self.components.x
         n = self._N_layer
         arr[-(1+n)] = Q_in = self._ins_QC[0, -1]
-        Q_e = Q_in - self._Qras - self._Qwas
+        Q_e, Q_ras, Q_was = self._effective_flows(Q_in)
         # Q_e = arr[-(1+n)] - self._Qras - self._Qwas
         Z = arr[:len(x)]
         inf, = self.ins
         imass = self.components.i_mass
         C_in = inf.state[:-1]
-        X_composition = self._X_comp = C_in*x/sum(C_in*imass*x)
+        tss_in = sum(C_in*imass*x)
+        if tss_in > 0:
+            X_composition = self._X_comp = C_in*x/tss_in
+        else:
+            X_composition = self._X_comp
         X_e = arr[-n] * X_composition
         C_s = Z + arr[-1] * X_composition
         eff, ras, was = self._outs
@@ -418,15 +433,15 @@ class FlatBottomCircularClarifier(SanUnit):
             eff.state[-1] = Q_e
         #!!! might need to enable dynamic sludge volume flows
         if ras.isproduct() and ras.state is None:
-            ras.state = np.append(C_s, self._Qras)
+            ras.state = np.append(C_s, Q_ras)
         else:
             ras.state[:-1] = C_s
-            ras.state[-1] = self._Qras
+            ras.state[-1] = Q_ras
         if was.isproduct() and was.state is None:
-            was.state = np.append(C_s, self._Qwas)
+            was.state = np.append(C_s, Q_was)
         else:
             was.state[:-1] = C_s
-            was.state[-1] = self._Qwas
+            was.state[-1] = Q_was
 
     def _update_dstate(self):
         arr = self._dstate
@@ -461,11 +476,20 @@ class FlatBottomCircularClarifier(SanUnit):
         sludge = self._sludge
         Q_in = inf.get_total_flow('m3/d')
         eff, ras, was = self.outs
-        Q_ras = self._Qras
-        Q_was = self._Qwas
-        s_e = 1 - (Q_ras+Q_was)/Q_in
+        if Q_in <= 0:
+            eff.empty()
+            ras.empty()
+            was.empty()
+            return
+        Q_e, Q_ras, Q_was = self._effective_flows(Q_in)
+        Q_s = Q_ras + Q_was
+        s_e = Q_e / Q_in
         inf.split_to(eff, sludge, s_e)
-        sludge.split_to(ras, was, Q_ras/(Q_ras+Q_was))
+        if Q_s <= 0:
+            ras.empty()
+            was.empty()
+        else:
+            sludge.split_to(ras, was, Q_ras/Q_s)
 
     def get_retained_mass(self, biomass_IDs):
         cmps = self.components
@@ -524,7 +548,8 @@ class FlatBottomCircularClarifier(SanUnit):
             # dQC[-(n+1)] = dQC_ins[0,-1]
             dQC[-(n+1)] = 0.
             Q_in = QC_ins[0,-1]
-            Q_e = Q_in - Q_s
+            Q_s_eff = min(Q_s, max(Q_in, 0.0))
+            Q_e = max(Q_in - Q_s_eff, 0.0)
             C_in = QC_ins[0,:-1]
             dC_in = dQC_ins[0,:-1]
             Z_in = C_in*(1-x)
@@ -536,7 +561,7 @@ class FlatBottomCircularClarifier(SanUnit):
             #***********TSS*************
             Q_jout[:jf] = Q_e
             Q_jout[jf] = Q_in
-            Q_jout[jf+1:] = Q_s
+            Q_jout[jf+1:] = Q_s_eff
             flow_out = X * Q_jout
             X_rolled[:jf] = X[1: jf+1]
             X_rolled[jf] = X_in
@@ -552,7 +577,10 @@ class FlatBottomCircularClarifier(SanUnit):
             #*********solubles**********
             dQC[:m] = Q_in/V*(Z_in - Z)
             # instrumental variables
-            dX_comp[:] = (dC_in * X_in - dX_in * C_in) * x / X_in**2
+            if X_in > 0:
+                dX_comp[:] = (dC_in * X_in - dX_in * C_in) * x / X_in**2
+            else:
+                dX_comp[:] = 0.
             _update_dstate()
 
         self._ODE = dy_dt
@@ -992,10 +1020,11 @@ class IdealClarifier(SanUnit):
     
 # %%
 # Total COD removal efficiency
-nCOD = lambda f_corr, fx, HRT: f_corr*(2.88*fx - 0.118)*(1.45 + 6.15*np.log(HRT*24*60))
+nCOD = lambda f_corr, fx, HRT: 0.0 if HRT <= 0 else f_corr*(2.88*fx - 0.118)*(1.45 + 6.15*np.log(HRT*24*60))
 
 def calc_f_i(fx, f_corr, HRT):
     '''calculates the effluent-to-influent ratio of solid concentrations'''
+    if fx <= 0 or HRT <= 0: return 1.0
     nX = nCOD(f_corr, fx, HRT)/fx
     if nX > 100: nX = 100
     if nX < 0: nX = 0
@@ -1034,11 +1063,11 @@ class PrimaryClarifierBSM2(SanUnit):
     >>> ws = WasteStream('ws', S_F = 10, S_NH4 = 20, X_OHO = 15, H2O=1000)
     >>> from qsdsan.unit_operations import PrimaryClarifierBSM2
     >>> PC = PrimaryClarifierBSM2(ID='PC', ins= (ws,), outs=('eff', 'sludge'),
-    ...                           isdynamic=False)
+    ...                           volume=3, isdynamic=False)
     >>> PC.simulate()
     >>> of, uf = PC.outs
     >>> uf.imass['X_OHO']/ws.imass['X_OHO'] # doctest: +ELLIPSIS
-    0.598...
+    0.592...
     >>> PC.show()
     PrimaryClarifierBSM2: PC
     ins...
@@ -1064,34 +1093,34 @@ class PrimaryClarifierBSM2(SanUnit):
     phase: 'l', T: 298.15 K, P: 101325 Pa
     flow (g/hr): S_F    9.93e+03
                     S_NH4  1.99e+04
-                    X_OHO  6.03e+03
+                    X_OHO  6.11e+03
                     H2O    9.93e+05
         WasteStream-specific properties:
          pH         : 7.0
-         COD        : 15448.1 mg/L
-         BOD        : 10198.3 mg/L
-         TC         : 5212.0 mg/L
-         TOC        : 5212.0 mg/L
-         TN         : 19904.9 mg/L
-         TP         : 207.0 mg/L
-         TK         : 27.8 mg/L
-         TSS        : 4535.0 mg/L
+         COD        : 15517.6 mg/L
+         BOD        : 10237.6 mg/L
+         TC         : 5237.4 mg/L
+         TOC        : 5237.4 mg/L
+         TN         : 19908.9 mg/L
+         TP         : 208.4 mg/L
+         TK         : 28.2 mg/L
+         TSS        : 4589.2 mg/L
     [1] sludge
     phase: 'l', T: 298.15 K, P: 101325 Pa
     flow (g/hr): S_F    70
                     S_NH4  140
-                    X_OHO  8.97e+03
+                    X_OHO  8.89e+03
                     H2O    7e+03
         WasteStream-specific properties:
          pH         : 7.0
-         COD        : 760116.6 mg/L
-         BOD        : 431597.3 mg/L
-         TC         : 277931.8 mg/L
-         TOC        : 277931.8 mg/L
-         TN         : 63467.8 mg/L
-         TP         : 14389.2 mg/L
-         TK         : 3596.2 mg/L
-         TSS        : 585762.5 mg/L
+         COD        : 756406.3 mg/L
+         BOD        : 429497.7 mg/L
+         TC         : 276573.0 mg/L
+         TOC        : 276573.0 mg/L
+         TN         : 63250.8 mg/L
+         TP         : 14318.6 mg/L
+         TK         : 3578.4 mg/L
+         TSS        : 582866.6 mg/L
    
     References
     ----------
@@ -1157,7 +1186,8 @@ class PrimaryClarifierBSM2(SanUnit):
         mixed.mix_from(self.ins)
         x = self.components.x
         r = self._r
-        f_i = calc_f_i(self.f_x, self.f_corr, self.t_m)
+        Q = mixed.get_total_flow('m3/d')
+        f_i = 1.0 if (Q <= 0 or r <= 0) else calc_f_i(self.f_x, self.f_corr, self.V/Q)
         split_to_uf = (1-x)*r + x*(1-(1-r)*f_i)
         mixed.split_to(uf, of, split_to_uf)
 
@@ -1177,6 +1207,10 @@ class PrimaryClarifierBSM2(SanUnit):
         x = self.components.x
         r = self._r
         Q = self._state[-1]
+        if Q <= 0 or r <= 0:
+            self._sludge[:-1] = 1.0
+            self._effluent[:-1] = 1.0
+            return
         f_i = calc_f_i(self.f_x, self.f_corr, self.V/Q)
         self._sludge[:-1] = x * ((1-f_i)/r+f_i) + (1-x)
         self._effluent[:-1] = x * f_i + (1-x)
@@ -1451,7 +1485,7 @@ class PrimaryClarifier(IdealClarifier):
         V_cone = D['Conical volume'] = A * h_cone / 3   # in m3
         V = D['Volume'] = V_cyl + V_cone                # in m3
         
-        HRT = D['Hydraulic Retention Time'] = V/(Q/24)        # in hrs
+        HRT = D['Hydraulic Retention Time'] = V/(Q/24) if Q > 0 else 0.0        # in hrs
         
         # Check on cylinderical HRT [3]
         if HRT < 1.5 or HRT > 2.5:
@@ -1471,7 +1505,7 @@ class PrimaryClarifier(IdealClarifier):
 
         #Sanity check: Diameter of the center feed lies between 15-25% of tank diameter [4]
         #The lower limit of this check has been modified to 10% based on advised range of down flow velocity in [4]. 
-        if dia_cf < 0.10*dia or dia_cf  > 0.25*dia:
+        if dia > 0 and (dia_cf < 0.10*dia or dia_cf  > 0.25*dia):
             warn(f'Diameter of the center feed does not lie between 15-25% of tank diameter. It is {dia_cf*100/dia:.2f}% of tank diameter')
 
         # Amount of concrete required
@@ -1538,5 +1572,5 @@ class PrimaryClarifier(IdealClarifier):
         add_OPEX = self.add_OPEX
         add_OPEX.update({k: v*N for k,v in pump.add_OPEX.items()})
         C.update({k: v*N for k,v in pump.baseline_purchase_costs.items()})
-        self.power_utility.rate += pump.power_utility.rate*N
+        self.power_utility.consumption = pump.power_utility.consumption*N
         # self.power_utility.rate += scraper_power

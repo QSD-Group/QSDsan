@@ -100,6 +100,10 @@ class DiffusedAeration(Process):
     >>> aer3 = pc.DiffusedAeration('aer3', 'S_O', Q_air=7600, V=1000, d_submergence=3.7)
     >>> aer3.kLa     # doctest: +ELLIPSIS
     36.56...
+    >>> aer4 = pc.DiffusedAeration('aer4', 'S_O', Q_air=7600, V=1000,
+    ...                            d_submergence=3.7, elevation=1600)
+    >>> aer4.Omega   # doctest: +ELLIPSIS
+    0.84758...
     """
 
 
@@ -181,7 +185,8 @@ class DiffusedAeration(Process):
         '''[float] Pressure correction factor, unitless.'''
         P_b = exp(-self.g * self.M_air * self._elevation / self.R / self._T_air/1e3) * self.P_s
         p_v = 10**(self.A - self.B/(self._T_water + self.C))
-        p_de = (self.delta-1)*self._dsub*(self.P_s - p_v)
+        # Clamp non-negative gauge pressure when coarse-pore delta < 1 at shallow d_submergence.
+        p_de = max(self.delta-1, 0)*(self.P_s - p_v)
         return (P_b + p_de - p_v)/(self.P_s + p_de - p_v)
 
     @property
@@ -224,7 +229,8 @@ class DiffusedAeration(Process):
     @V.setter
     def V(self, i):
         self._V = i
-        # self.KLa = None
+        if self._Q_air is not None and self._KLa_20 is None and i:
+            self.KLa = None
 
     @property
     def DOsat_s20(self):
