@@ -38,6 +38,23 @@ Keep EXPOsan out of QSDsan runtime dependencies. EXPOsan-dependent checks belong
 - When a `_design` method produces absurd geometry (extreme aspect ratio, huge area), do not "fix" it by swapping which flow attribute the sizing call uses (e.g. `_mixed.F_vol` → `ins[0].F_vol`) — the constraint is usually correctly flagging an unphysical operating point (e.g. METAB's UASB+M ~400× sidestream recirculation for degassing). The right fix is a geometric sanity bound plus a warning, not hiding the physics violation by re-deriving Q.
 - Testing against BioSTEAM/thermosteam/hensmith git master (the weekly `build-upstream.yml` and the `retry-with-upstream-master` jobs): master and the last PyPI release can share the same version string, so distinguish by `biosteam.__file__` not `__version__`. A CI failure involving numba `cache=True` functions (FUG/flexsolve/`_tea.py`) that won't reproduce locally at the exact same commits is a stale JIT cache first, a real regression second.
 
+## CI workflows
+
+"BioSTEAM stack" below means biosteam + thermosteam + hensmith. Design intent: a push must fail only if our edit is the problem (pinned stack); a BioSTEAM release or master change that breaks us must show up weekly so we patch before users hit it.
+
+| Workflow | Trigger | QSDsan | EXPOsan | BioSTEAM stack |
+|---|---|---|---|---|
+| `build-coverage.yml` (`build`, `integration`) | push/PR to `main` | checkout | `main` (git) | pinned (`.github/requirements-release.txt`) |
+| `build-only.yml` | push/PR to `beta`, `dev` | checkout | `main` (git) | pinned |
+| `retry-with-upstream-master` (in both above) | only if `build` fails | checkout | `main` (git) | master |
+| `build-released.yml` | weekly | checkout (tests) | PyPI `exposan[complete]` | latest PyPI, unpinned |
+| `build-upstream.yml` | weekly | checkout | `main` (git) | master |
+| `build-notebooks.yml` | weekly + push to `main`/`beta` | checkout | `main` (git) | latest PyPI, unpinned (all triggers) |
+
+- Push CI stays **pinned** on purpose: Dependabot bumps `requirements-release.txt` (`sync-dependency-bounds.yml` mirrors it into `pyproject.toml`), so an unrelated BioSTEAM release can't turn contributor PRs red. Unpinned and master runs are weekly only, where a failure is a signal to patch, not a blocker.
+- When a weekly run fails, check whether the released stack or only master fails: released-stack failures hit new users now, master-only failures are early warning.
+- `build-released.yml` relies on `exposan`'s exact `qsdsan==X` pin matching this checkout's version; after a version bump it fails to install until EXPOsan is released too.
+
 ## Public API surface
 
 QSDsan 1.5.3+ re-exports select BioSTEAM/thermosteam names so most users don't need `import biosteam`/`import thermosteam` directly (`qs.settings`, `qs.Thermo`, `qs.PowerUtility`, etc. — see `docs/source/api/public_api.rst` and `tests/test_public_api.py`, which asserts each re-export `is` its source so an upstream rename fails CI). The only biosteam global that needed a settable-accessor wrapper is `bst.CE` (exposed as `qs.CEPCI`) — anything else is either a class attribute or a singleton mutated in place, so a plain re-export already writes through to shared state. `qsdsan.utils.cost` is a thin wrapper (not a plain re-export): it also accepts `CEPCI=` as an alias for biosteam's `CE=`.

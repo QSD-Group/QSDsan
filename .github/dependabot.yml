@@ -13,6 +13,8 @@ updates:
         patterns:
           - "thermosteam"
           - "biosteam"
+          - "hensmith"
     allow:
       - dependency-name: "thermosteam"
       - dependency-name: "biosteam"
+      - dependency-name: "hensmith"
