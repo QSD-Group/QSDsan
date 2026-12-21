@@ -96,10 +96,33 @@ class DiffusedAeration(Process):
     12470.65...
     >>> round(aer2.SOTR / 1000)
     1039
+    >>> aer2.V = 2000
+    >>> aer2.KLa
+    60.0
+    >>> aer.alpha = 0.8
+    >>> aer.T_water = 298.15
+    >>> aer.V = 2000
+    >>> round(aer.KLa, 6)
+    240.0
     
     >>> aer3 = pc.DiffusedAeration('aer3', 'S_O', Q_air=7600, V=1000, d_submergence=3.7)
     >>> aer3.kLa     # doctest: +ELLIPSIS
     36.56...
+    >>> aer3.V = 2000
+    >>> aer3.KLa     # doctest: +ELLIPSIS
+    18.28...
+    >>> aer3.KLa = 50
+    >>> aer3.V = 3000
+    >>> aer3.KLa
+    50
+    >>> aer4 = pc.DiffusedAeration('aer4', 'S_O', Q_air=7600, V=1000,
+    ...                            d_submergence=3.7, elevation=1600)
+    >>> aer4.Omega   # doctest: +ELLIPSIS
+    0.84758...
+    >>> aer5 = pc.DiffusedAeration('aer5', 'S_O', Q_air=7600, V=1000,
+    ...                            d_submergence=0.2, fine_pore=False, elevation=1600)
+    >>> round(aer5.Omega, 6)
+    0.82583
     """
 
 
@@ -181,7 +204,9 @@ class DiffusedAeration(Process):
         '''[float] Pressure correction factor, unitless.'''
         P_b = exp(-self.g * self.M_air * self._elevation / self.R / self._T_air/1e3) * self.P_s
         p_v = 10**(self.A - self.B/(self._T_water + self.C))
-        p_de = (self.delta-1)*self._dsub*(self.P_s - p_v)
+        # M&E effective-depth gauge pressure is nonnegative by construction, whereas
+        # the coarse-pore linear fit (0.99 + 0.0291*d_sub) gives delta < 1 below ~0.34 m.
+        p_de = max(self.delta-1, 0)*(self.P_s - p_v)
         return (P_b + p_de - p_v)/(self.P_s + p_de - p_v)
 
     @property
@@ -224,7 +249,8 @@ class DiffusedAeration(Process):
     @V.setter
     def V(self, i):
         self._V = i
-        # self.KLa = None
+        if self._Q_air is not None and self._KLa_20 is None and i:
+            self.KLa = None
 
     @property
     def DOsat_s20(self):
@@ -363,7 +389,12 @@ class DiffusedAeration(Process):
 
     @KLa.setter
     def KLa(self, KLa):
-        if KLa is None: KLa = self._calc_KLa()
+        if KLa is None:
+            KLa = self._calc_KLa()
+        else:
+            # Explicit KLa supersedes Q_air and KLa_20 so later V/factor edits keep it.
+            self._KLa_20 = None
+            self._Q_air = None
         self._KLa = KLa 
         self.set_parameters(KLa=self._KLa)
 

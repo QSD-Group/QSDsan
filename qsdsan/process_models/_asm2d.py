@@ -1034,9 +1034,12 @@ class mASM2d(CompiledProcesses):
         return self._edecay
     @electron_acceptor_dependent_decay.setter
     def electron_acceptor_dependent_decay(self, dependent):
-        self._edecay = edecay = bool(dependent)
-        rhos_masm2d = lambda state_arr, params: _rhos_masm2d(state_arr, params, edecay)
+        self.__dict__['_edecay'] = edecay = bool(dependent)
+        h = 10**(-self.pH_ctrl) if self.pH_ctrl else None
+        params = self.rate_function._params
+        rhos_masm2d = lambda state_arr, params: _rhos_masm2d(state_arr, params, edecay, h)
         self.set_rate_function(rhos_masm2d)
+        self.rate_function._params = params
     
     def set_parameters(self, **parameters):
         stoichio = self._parameters
@@ -1051,7 +1054,7 @@ class mASM2d(CompiledProcesses):
             self.__dict__['_stoichio_lambdified'] = None
     
     def set_pKsps(self, ps):
-        cmps = self.components
+        cmps = self._components
         mol_to_mass = cmps.chem_MW / cmps.i_mass
         idxer = cmps.index
         stoichio = self.mmp_stoichio
@@ -1059,7 +1062,7 @@ class mASM2d(CompiledProcesses):
         for xid, p in zip(self._precipitates, ps):
             K = 10**(-p)
             if self.mmp_kinetics in ('KM', 'Flores-Alsina'):
-                for cmp, v in stoichio[xid]:
+                for cmp, v in stoichio[xid].items():
                     m2m = mol_to_mass[idxer(cmp)] * 1e3
                     K *= m2m**abs(v)    # mass in mg/L or g/m3
             Ksp.append(K)

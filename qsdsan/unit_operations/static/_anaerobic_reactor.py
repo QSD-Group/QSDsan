@@ -132,7 +132,7 @@ class AnaerobicBaffledReactor(SanUnit, Decay):
 
         if self.include_construction:
             constr = self.construction
-            concrete = N*self.concrete_thickness*(2*L*W+2*L*H+(2+N_b)*W*H)*self.add_concrete
+            concrete = N*self.concrete_thickness*(2*L*W+2*L*H+(2+N_b)*W*H)*(1+self.add_concrete)
             constr[0].quantity = concrete
             constr[1].quantity = N*V/(N_b+1) * self.gravel_density
             constr[2].quantity = N * V # excavation
@@ -282,7 +282,7 @@ class AnaerobicDigestion(SanUnit, Decay):
     _N_outs = 4
     _run = Decay._first_order_run
     _units = {
-        'Volumetric flow rate': 'm3/hr',
+        'Volumetric flow rate': 'm3/d',
         'Residence time': 'd',
         'Single reactor volume': 'm3',
         'Reactor diameter': 'm',
@@ -322,14 +322,15 @@ class AnaerobicDigestion(SanUnit, Decay):
         design['Volumetric flow rate'] = Q = self.flow_rate
         design['Residence time'] = tau = self.tau
         design['Reactor number'] = N = self.N_reactor
-        V_tot = Q * tau*24
+        V_tot = Q * tau
 
-        # One extra as a backup
-        design['Single reactor volume'] = V_single = V_tot/(1-self.headspace_frac)/(N-1)
+        # One extra as a backup when multiple reactors are present
+        N_active = N - 1 if N > 1 else N
+        design['Single reactor volume'] = V_single = V_tot/(1-self.headspace_frac)/N_active
 
-        # Rx modeled as a cylinder
+        # Rx modeled as a cylinder (aspect_ratio = D/H)
         design['Reactor diameter'] = D = (4*V_single*self.aspect_ratio/pi)**(1/3)
-        design['Reactor height'] = H = self.aspect_ratio * D
+        design['Reactor height'] = H = D / self.aspect_ratio
 
         if self.include_construction:
             constr = self.construction
@@ -346,7 +347,7 @@ class AnaerobicDigestion(SanUnit, Decay):
         [float] Total flow rate through the reactor (for sizing purpose), [m3/d].
         If not provided, will calculate based on F_vol_in.
         '''
-        return self._flow_rate if self._flow_rate else self.F_vol_in*24
+        return self._flow_rate if self._flow_rate is not None else self.F_vol_in*24
     @flow_rate.setter
     def flow_rate(self, i):
         self._flow_rate = i
@@ -494,13 +495,13 @@ class SludgeDigester(SanUnit):
                  organics_conversion=0.7, COD_factor=1.42,
                  methane_yield=0.4, methane_fraction=0.65,
                  depth=10,
-                 heat_transfer_coeff=dict(wall=0.7, floor=1.7, ceiling=0.95),
+                 heat_transfer_coeff=None,
                  wall_concrete_unit_cost=24, # from $650/yd3
                  slab_concrete_unit_cost=13, # from $350/yd3
                  excavation_unit_cost=0.3, # from $8/yd3
                  F_BM=default_F_BM, lifetime=default_equipment_lifetime,
                  **kwargs):
-        SanUnit.__init__(self, ID, ins, outs, thermo, init_with, F_BM_default=1,
+        SanUnit.__init__(self, ID, ins, outs, thermo, init_with, F_BM_default=F_BM_default,
                          include_construction=include_construction)
         self.HRT = HRT
         self.SRT = SRT
@@ -512,7 +513,10 @@ class SludgeDigester(SanUnit):
         self.methane_yield = methane_yield
         self.methane_fraction = methane_fraction
         self.depth = depth
-        self.heat_transfer_coeff = heat_transfer_coeff
+        self.heat_transfer_coeff = (
+            dict(wall=0.7, floor=1.7, ceiling=0.95)
+            if heat_transfer_coeff is None else dict(heat_transfer_coeff)
+        )
         ID = self.ID
         hx_in = Stream(f'{ID}_hx_in')
         hx_out = Stream(f'{ID}_hx_out')
@@ -527,6 +531,8 @@ class SludgeDigester(SanUnit):
             Q_mgd=None, add_inputs=(1,), capacity_factor=1.,
             include_pump_cost=True, include_building_cost=False,
             include_OM_cost=False)
+        for attr, value in kwargs.items():
+            setattr(self, attr, value)
 
 
     def _run(self):
@@ -541,7 +547,7 @@ class SludgeDigester(SanUnit):
         methane_yield, methane_fraction = self.methane_yield, self.methane_fraction
         tot = sludge.imass['active_biomass']
         tot = tot if isinstance(tot, (int, float)) else tot.sum()
-        biomass_COD = tot*1e3*24*1.42 # [g/d], 1.42 converts VSS to COD
+        biomass_COD = tot*1e3*24*COD_factor # [g/d], converts VSS to COD
 
         digested.mass = sludge.mass
         digested.imass['active_biomass'] = 0 # biomass-derived COD calculated separately
@@ -550,7 +556,11 @@ class SludgeDigester(SanUnit):
         tot_COD = biomass_COD + substrate_COD # [g/d]
 
         digestion_yield = Y*tot_COD*organics_conversion/(1+b*SRT) # [g/d]
-        methane_vol = methane_yield*tot_COD*organics_conversion - COD_factor*digestion_yield
+        # Convert net digested COD from g/d to kg/d, then m3/d to m3/hr
+        methane_vol = max(
+            0.,
+            methane_yield*(tot_COD*organics_conversion - COD_factor*digestion_yield)/1e3/24,
+        )
 
         # Update stream flows
         digested.imass['substrates'] *= (1-organics_conversion)
@@ -559,7 +569,10 @@ class SludgeDigester(SanUnit):
 
         biogas.empty()
         biogas.ivol['CH4'] = methane_vol
-        biogas.ivol['CO2'] = methane_vol/methane_fraction*(1-methane_fraction)
+        biogas.ivol['CO2'] = (
+            methane_vol/methane_fraction*(1-methane_fraction)
+            if methane_vol > 0 else 0.
+        )
 
 
     _units = {
@@ -604,13 +617,14 @@ class SludgeDigester(SanUnit):
         floor_loss = coeff['floor'] * A * (T-self.T_earth) # [W]
         ceiling_loss = coeff['ceiling'] * A * (T-self.T_air) # [W]
         duty = (wall_loss+floor_loss+ceiling_loss)*60*60/1e3 # kJ/hr
-        hx.H = hx_ins0.H + duty # stream heating and heat loss
-        hx.simulate_as_auxiliary_exchanger(ins=hx.ins, outs=hx.outs)
+        total_duty = (hx_outs0.Hnet - hx_ins0.Hnet) + duty # stream heating and heat loss
+        hx.simulate_as_auxiliary_exchanger(ins=hx.ins, outs=hx.outs, duty=total_duty, vle=False)
+        hx.outs[0].T = T
 
         # Concrete usage
-        ft_2_m = auom('ft').conversion_factor('m')
-        design['Wall concrete'] = self.t_wall * pi*(dia*ft_2_m)*(depth*ft_2_m+self.freeboard)
-        design['Slab concrete'] = 2 * self.t_slab * A*(ft_2_m**2) # floor and ceiling
+        m_2_ft = auom('m').conversion_factor('ft')
+        design['Wall concrete'] = self.t_wall * pi*(dia*m_2_ft)*(depth*m_2_ft+self.freeboard)
+        design['Slab concrete'] = 2 * self.t_slab * A*(m_2_ft**2) # floor and ceiling
 
         # Excavation
         design['Excavation'] = calculate_excavation_volume(

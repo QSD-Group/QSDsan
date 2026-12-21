@@ -253,17 +253,19 @@ def grad_dydt_Sh2_AD(S_h2, state_arr, h, params, f_stoichio, V_liq, S_h2_in):
     pH_ULs = params['pH_ULs']
     pH_LLs = params['pH_LLs']
     KS_IN = params['KS_IN']
+    KS_IP = params['KS_IP']
     KIs_h2 = params['KIs_h2']
     kLa = params['kLa']
     
     X_bio[:] = state_arr[[18,19,19,20,22]]
     substrates = state_arr[2:6]
-    S_va, S_bu, S_IN = state_arr[[3,4,10]]
+    S_va, S_bu, S_IN, S_IP = state_arr[[3,4,10,11]]
     Iph = Hill_inhibit(h, pH_ULs, pH_LLs)[[2,3,4,5,7]]
     Iin = substr_inhibit(S_IN, KS_IN)
+    Iip = substr_inhibit(S_IP, KS_IP)
     grad_Ih2 = grad_non_compet_inhibit(S_h2, KIs_h2)
 
-    grad_rhos[:] = ks * X_bio * Iph * Iin
+    grad_rhos[:] = ks * X_bio * Iph * Iin * Iip
     grad_rhos[:-1] *= substr_inhibit(substrates, Ks) * grad_Ih2
     if S_va > 0: grad_rhos[1] *= 1/(1+S_bu/S_va)
     if S_bu > 0: grad_rhos[2] *= 1/(1+S_va/S_bu)
@@ -504,11 +506,13 @@ class ADM1_p_extension(ADM1):
     def set_half_sat_K(self, K, process):
         '''Set the substrate half saturation coefficient [kg/m3] for a process given its ID.'''
         i = self._find_index(process)
-        if i < 11:
+        if 3 <= i < 11:
             self.rate_function._params['half_sat_coeffs'][i-3] = K
+        elif i in (-2, -1):
+            self.rate_function._params['half_sat_coeffs'][i] = K
         else:
-            ValueError('To set "K_A", specify process = -2; to set "K_PP", specify process = -1,'
-                       f'not {process}')
+            raise ValueError('To set "K_A", specify process = -2; to set "K_PP", specify process = -1, '
+                             f'not {process}')
 
     def set_pH_inhibit_bounds(self, process, lower=None, upper=None):
         '''Set the upper and/or lower limit(s) of pH inhibition [unitless] for a process given its ID.'''
@@ -539,8 +543,8 @@ class ADM1_p_extension(ADM1):
         stoichio = self.parameters
         subst = ('xb', 'su', 'aa', 'fa', 'va', 'bu', 'pro', 'PHA')
         for s in subst:
-            f_tot = sum([stoichio[k] for k in self._stoichio_params[:-7] \
-                         if k.endswith(s)])
+            f_tot = sum([stoichio[k] for k in self._stoichio_params \
+                         if k.startswith('f_') and k.endswith(f'_{s}')])
             if f_tot != 1:
                 raise ValueError(f"the sum of 'f_()_{s}' values must equal 1")
 
@@ -1102,7 +1106,6 @@ class ADM1p(ADM1):
     def refresh_stoichiometry(self):
         '''Refresh stoichiometric coefficients, for when `i_{}` properties of 
         the CompiledComponents have been modified.'''
-        breakpoint()
         n_skip = len(self.mmp_stoichio) + len(self._biogas_IDs)
         for proc, stch in zip(self.tuple[:-n_skip], self._stoichiometry[:-n_skip]):
             proc.reaction = proc.reaction     # refreshes stoichiometry for individual reaction 
@@ -1111,11 +1114,13 @@ class ADM1p(ADM1):
     def set_half_sat_K(self, K, process):
         '''Set the substrate half saturation coefficient [kg/m3] for a process given its ID.'''
         i = self._find_index(process)
-        if i < 11:
+        if 3 <= i < 11:
             self.rate_function._params['half_sat_coeffs'][i-3] = K
+        elif i in (-2, -1):
+            self.rate_function._params['half_sat_coeffs'][i] = K
         else:
-            ValueError('To set "K_A", specify process = -2; to set "K_PP", specify process = -1,'
-                       f'not {process}')
+            raise ValueError('To set "K_A", specify process = -2; to set "K_PP", specify process = -1, '
+                             f'not {process}')
 
     def set_pH_inhibit_bounds(self, process, lower=None, upper=None):
         '''Set the upper and/or lower limit(s) of pH inhibition [unitless] for a process given its ID.'''
@@ -1141,15 +1146,15 @@ class ADM1p(ADM1):
         self.rate_function._params['KS_IP'] = K * P_mw
 
     def set_pKsps(self, ps):
-        cmps = self.components
+        cmps = self._components
         mol_to_mass = cmps.chem_MW / cmps.i_mass
         idxer = cmps.index
         stoichio = self.mmp_stoichio
         Ksp = []    
         for xid, p in zip(self._precipitates, ps):
             K = 10**(-p)
-            if self.mmp_kinectis in ('KM', 'Flores-Alsina'): 
-                for cmp, v in stoichio[xid]:
+            if self.mmp_kinetics in ('KM', 'Flores-Alsina'): 
+                for cmp, v in stoichio[xid].items():
                     m2m = mol_to_mass[idxer(cmp)]
                     K *= m2m**abs(v)    # mass in kg/m3
             Ksp.append(K)
@@ -1160,7 +1165,7 @@ class ADM1p(ADM1):
         stoichio = self.parameters
         subst = ('xb', 'su', 'aa', 'fa', 'va', 'bu', 'pro', 'PHA')
         for s in subst:
-            f_tot = sum([stoichio[k] for k in self._stoichio_params[:-7] \
-                         if k.endswith(s)])
+            f_tot = sum([stoichio[k] for k in self._stoichio_params \
+                         if k.startswith('f_') and k.endswith(f'_{s}')])
             if f_tot != 1:
                 raise ValueError(f"the sum of 'f_()_{s}' values must equal 1")

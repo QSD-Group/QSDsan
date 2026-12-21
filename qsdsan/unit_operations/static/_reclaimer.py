@@ -370,13 +370,16 @@ class ReclaimerIonExchange(SanUnit):
         kcl_replacement_cost = self.KCl_cost * self.KCl_weight / self.KCl_regeneration_freq  # USD/year
 
         # Replacement parts for everything else, assume 2-6% of capital as annual cost
+        # C['Pipes'] and C['Fittings'] are already scaled in _cost()
         C = self.baseline_purchase_costs
-        other_replacement_cost = (C['Pipes']+C['Fittings']+self.GAC_zeolite_mesh)*self.om_capital_ratio
+        other_replacement_cost = (
+            C['Pipes'] + C['Fittings'] + self.GAC_zeolite_mesh * scale
+        ) * self.om_capital_ratio
         ion_exchange_replacement_cost = (
-            zeolite_replacement_cost +
-            gac_replacement_cost +
-            kcl_replacement_cost
-            + other_replacement_cost) * scale / (365 * 24)  # USD/hr
+            (zeolite_replacement_cost +
+             gac_replacement_cost +
+             kcl_replacement_cost) * scale
+            + other_replacement_cost) / (365 * 24)  # USD/hr
         return ion_exchange_replacement_cost
 
     def _calc_maintenance_labor_cost(self):
@@ -544,8 +547,10 @@ class ReclaimerSystem(SanUnit):
             self.button_headed_nut +
             self.twelve_mm_bolt +
             self.ten_mm_CSK +
+            self.sixteen_mm_CSK +
             self.sixteen_mm_bolt +
             self.coupling_brass +
+            self.coupling_threaded +
             self.socket +
             self.onehalf_tank_nipple +
             self.onehalf_in_coupling_brass +
@@ -644,10 +649,12 @@ class ReclaimerUltrafiltration(SanUnit):
     def _run(self):
         waste = self.ins[0]
         treated, retentate = self.outs
-        treated.copy_like(self.ins[0])
+        treated.copy_like(waste)
+        retentate.empty()
 
-        self.retentate_prcd = (waste.imass['OtherSS'] * self.TSS_removal)  # mg/L
+        self.retentate_prcd = waste.imass['OtherSS'] * self.TSS_removal  # kg/hr
         retentate.imass['OtherSS'] = self.retentate_prcd
+        treated.imass['OtherSS'] -= self.retentate_prcd
 
     def _design(self):
         design = self.design_results

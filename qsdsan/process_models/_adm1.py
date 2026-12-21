@@ -198,7 +198,7 @@ def fprime_abr(h_ion, weak_acids_tot, Kas):
     Kw = Kas[0]
     doh_ion = - Kw / h_ion ** 2
     dnh3, dhco3, dac, dpro, dbu, dva = - Kas[1:] * weak_acids_tot[2:] / (Kas[1:] + h_ion)**2
-    return 1 + (-dnh3) - doh_ion - dhco3 - dhco3 - dac - dpro - dbu - dva
+    return 1 + (-dnh3) - doh_ion - dhco3 - dac - dpro - dbu - dva
 
 def pH_inhibit(pH, ul, ll, lower_only=True):
     if lower_only:
