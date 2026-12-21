@@ -21,9 +21,11 @@ from warnings import warn
 from math import ceil
 import numpy as np
 import CoolProp.CoolProp as CP
+from biosteam.utils import Inlets, Outlets
 from ..bst import IsothermalCompressor
 from ..dynamic import Mixer
 from ... import SanUnit, Construction, WasteStream
+from ..._sanunit import _replace_missing_streams
 from ._excretion import Excretion
 from ._non_reactive import Copier
 from ...utils import ospath, data_path, load_data, price_ratio
@@ -105,6 +107,16 @@ class mSCWOGasModule(IsothermalCompressor):
                                       thermo = thermo, include_construction = include_construction,
                                       F_BM_default = 1,
                                       )
+        self._init_with = init_with
+        if init_with is not None:
+            converted_ins, missing_ins = self._convert_stream(ins, self.ins, init_with, 'ins')
+            self._ins = Inlets(self, self._N_ins, converted_ins, self._thermo,
+                               self._ins_size_is_fixed, self._stacklevel)
+            _replace_missing_streams(self._ins, missing_ins)
+            converted_outs, missing_outs = self._convert_stream(outs, self.outs, init_with, 'outs')
+            self._outs = Outlets(self, self._N_outs, converted_outs, self._thermo,
+                                 self._outs_size_is_fixed, self._stacklevel)
+            _replace_missing_streams(self._outs, missing_outs)
         self.user_scale_up = user_scale_up
         self.extreme = extreme
         self.capital_scale_func = capital_scale_func
@@ -828,8 +840,20 @@ class FWMixer(Mixer):
         solids = self.solids
         solubles = self.solubles
         N_tot_user = self.N_tot_user or self.N_toilet*self.N_user
-        flushing.imass['H2O'] = self.flushing_water*N_tot_user
-        tap_water.imass['H2O'] = max(0., flushing.imass['H2O'] - ro_permeate.imass['H2O'])
+        demand = self.flushing_water*N_tot_user
+        perm_h2o = ro_permeate.imass['H2O']
+        if perm_h2o > demand:
+            warn(
+                f"In {self.ID}, RO permeate water ({perm_h2o:.4g} kg/hr) exceeds "
+                f"flushing demand ({demand:.4g} kg/hr); setting tap_water to 0 "
+                f"and routing all permeate water to flushing.",
+                RuntimeWarning,
+            )
+            tap_water.imass['H2O'] = 0.
+            flushing.imass['H2O'] = perm_h2o
+        else:
+            tap_water.imass['H2O'] = demand - perm_h2o
+            flushing.imass['H2O'] = demand
         for i in solids+solubles:
             flushing.imass[i] = tap_water.imass[i] + ro_permeate.imass[i]
 
