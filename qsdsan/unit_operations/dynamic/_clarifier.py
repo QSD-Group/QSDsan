@@ -121,6 +121,35 @@ class FlatBottomCircularClarifier(SanUnit):
         Rate of total suspended solids entering the secondary clarifier (kg/(m2*hr)). 
         The default is 5 kg/(m2*hr) [3, 4]
     
+    Examples
+    --------
+    >>> from qsdsan import WasteStream, process_models as pc, set_thermo
+    >>> from qsdsan.unit_operations import FlatBottomCircularClarifier
+    >>> set_thermo(pc.create_asm1_cmps())
+    >>> FlatBottomCircularClarifier(ID='bad_c', surface_area=None)
+    Traceback (most recent call last):
+    RuntimeError: Either surface_area, or design_influent_TSS and design_influent_flow expected from user
+    >>> ws = WasteStream('inf_fb', S_S=50, X_BH=2000, H2O=100000, units='kg/d')
+    >>> ws.set_total_flow(100.0, 'm3/d')
+    >>> c = FlatBottomCircularClarifier(ID='fb_over', ins=ws,
+    ...                                 outs=('eff_fb', 'ras_fb', 'was_fb'),
+    ...                                 underflow=80.0, wastage=40.0)
+    >>> c._run()
+    >>> [round(o.get_total_flow('m3/d'), 3) for o in c.outs]
+    [0.0, 66.667, 33.333]
+    >>> c0 = FlatBottomCircularClarifier(ID='fb_zero', ins=WasteStream('inf_fb0'),
+    ...                                  outs=('eff_fb0', 'ras_fb0', 'was_fb0'),
+    ...                                  underflow=80.0, wastage=40.0)
+    >>> c0._run()
+    >>> [o.F_mass for o in c0.outs]
+    [0.0, 0.0, 0.0]
+    >>> c_ns = FlatBottomCircularClarifier(ID='fb_ns', ins=ws.copy('inf_fb_ns'),
+    ...                                    outs=('eff_ns', 'ras_ns', 'was_ns'),
+    ...                                    underflow=0.0, wastage=0.0)
+    >>> c_ns._run()
+    >>> [round(o.get_total_flow('m3/d'), 3) for o in c_ns.outs]
+    [100.0, 0.0, 0.0]
+
     References
     ----------
     [1] Takács, I.; Patry, G. G.; Nolasco, D. A Dynamic Model of the Clarification
@@ -1121,6 +1150,33 @@ class PrimaryClarifierBSM2(SanUnit):
          TP         : 14318.6 mg/L
          TK         : 3578.4 mg/L
          TSS        : 582866.6 mg/L
+    >>> from qsdsan.unit_operations.dynamic._clarifier import calc_f_i, nCOD
+    >>> (nCOD(0.65, 0.85, 0.0), nCOD(0.65, 0.85, -1.0),
+    ...  calc_f_i(0.0, 0.65, 0.1), calc_f_i(0.85, 0.65, 0.0))
+    (0.0, 0.0, 1.0, 1.0)
+    >>> ratios = []
+    >>> for vol in (3, 9, 30):
+    ...     w = WasteStream(f'ws_{vol}', S_F=10, S_NH4=20, X_OHO=15, H2O=1000)
+    ...     p = PrimaryClarifierBSM2(ID=f'PC_{vol}', ins=(w,),
+    ...                              outs=(f'eff_{vol}', f'sl_{vol}'),
+    ...                              volume=vol, isdynamic=False)
+    ...     p.simulate()
+    ...     ratios.append(round(p.outs[1].imass['X_OHO']/w.imass['X_OHO'], 3))
+    >>> ratios
+    [0.593, 0.712, 0.843]
+    >>> PC0 = PrimaryClarifierBSM2(ID='PC0', ins=(WasteStream('ws0'),),
+    ...                            outs=('eff0', 'sl0'), volume=900, isdynamic=False)
+    >>> PC0.simulate()
+    >>> (PC0.outs[0].F_mass, PC0.outs[1].F_mass)
+    (0.0, 0.0)
+    >>> ws_r0 = WasteStream('ws_r0', S_F=10, S_NH4=20, X_OHO=15, H2O=1000)
+    >>> PC_r0 = PrimaryClarifierBSM2(ID='PC_r0', ins=(ws_r0,),
+    ...                              outs=('eff_r0', 'sl_r0'),
+    ...                              volume=900, ratio_uf=0.0, isdynamic=False)
+    >>> PC_r0.simulate()
+    >>> (PC_r0.outs[0].imass['X_OHO'] == ws_r0.imass['X_OHO'],
+    ...  PC_r0.outs[1].imass['X_OHO'])
+    (True, 0.0)
    
     References
     ----------
@@ -1347,6 +1403,23 @@ class PrimaryClarifier(IdealClarifier):
          TP         : 750.0 mg/L
          TK         : 164.2 mg/L
          TSS        : 26747.2 mg/L
+    >>> ws_pc = WasteStream('ws_pc', S_F=10, S_NH4=20, X_OHO=15, H2O=1000)
+    >>> PC_cost = PrimaryClarifier(ID='PC_cost', ins=ws_pc, outs=('eff_pc', 'sl_pc'),
+    ...                            solids_removal_efficiency=0.6,
+    ...                            sludge_flow_rate=ws_pc.F_vol*24*0.3)
+    >>> PC_cost.simulate()
+    >>> expected = (PC_cost.sludge_pump.power_utility.consumption
+    ...             * PC_cost.design_results['Number of clarifiers'])
+    >>> first = PC_cost.power_utility.consumption
+    >>> PC_cost._cost()
+    >>> (round(first, 6) == round(expected, 6),
+    ...  round(PC_cost.power_utility.consumption, 6) == round(expected, 6))
+    (True, True)
+    >>> PC_zero = PrimaryClarifier(ID='PC_zero', ins=WasteStream('ws_pc0'),
+    ...                            outs=('eff_pc0', 'sl_pc0'))
+    >>> PC_zero.simulate()
+    >>> PC_zero.design_results['Hydraulic Retention Time']
+    0.0
     
     References
     ----------
