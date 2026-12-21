@@ -128,6 +128,33 @@ class InternalCirculationRx(MixTank):
     kwargs : dict
         Other keyword arguments (e.g., Fxb, Fxt).
 
+    Examples
+    --------
+    >>> import qsdsan as qs
+    >>> from qsdsan.utils import create_example_wwt_components
+    >>> qs.main_flowsheet.clear()
+    >>> cmps = create_example_wwt_components()
+    >>> inf = qs.WasteStream('ic_inf', Substrate=5, X=0.2, H2O=100, units='kg/hr')
+    >>> ic = qs.sanunits.InternalCirculationRx(
+    ...     'IC', ins=inf, outs=('ic_gas', 'ic_eff', 'ic_waste'),
+    ...     method='lumped', biomass_ID='X', vessel_type='Conventional',
+    ...     biodegradability=1, T=None)
+    >>> ic.vessel_type, isinstance(ic.biodegradability['Substrate'], float)
+    ('Conventional', True)
+    >>> ic.simulate()
+    >>> round(ic.SRT, 3)
+    39.238
+    >>> ic.heat_exchanger.outs[0].T == inf.T
+    True
+    >>> ic.biodegradability = {'Substrate': 0.8}
+    >>> ic.biodegradability['Substrate'], ic.biodegradability['CH4']
+    (0.8, 0.0)
+    >>> params = (10., 9., 5., 1., 100.)
+    >>> ic._filter_results(
+    ...     'separate', params,
+    ...     [(10., 1., 2., 0.), (8., 2.0, 2., 50.), (12., 0.8, 2., 50.)])
+    (12.0, 0.8, 2.0, 50.0)
+
     References
     ----------
     .. [1] Kontos, G. A. Advanced Anaerobic Treatment for Energy Recovery and

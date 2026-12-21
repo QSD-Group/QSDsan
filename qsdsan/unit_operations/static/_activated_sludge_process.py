@@ -120,13 +120,13 @@ class ActivatedSludgeProcess(SanUnit):
 
     Examples
     --------
-    >>> from qsdsan.utils import create_example_wwt_components
+    >>> from qsdsan.utils import auom, create_example_wwt_components
     >>> cmps = create_example_wwt_components()
     >>> from qsdsan import System, WasteStream
     >>> from qsdsan.unit_operations import ActivatedSludgeProcess
     >>> inf = WasteStream('inf')
     >>> inf.set_flow_by_concentration(flow_tot=20,
-    ...     concentrations={'Substrate': 300, 'X': 50, 'X_inert': 100},
+    ...     concentrations={'Substrate': 300, 'X': 50, 'X_inert': 100, 'CO2': 10},
     ...     units=('mgd', 'mg/L'))
     >>> ASP = ActivatedSludgeProcess('ASP', ins=(inf, 'air'),
     ...                              outs=('treated', 'was', 'offgas'))
@@ -134,6 +134,16 @@ class ActivatedSludgeProcess(SanUnit):
     >>> sys.simulate()
     >>> round(ASP.outs[0].COD, 1)  # effluent COD, mg/L
     19.0
+    >>> ASP.SRT
+    1
+    >>> ASP.L_tank <= auom('m').convert(30, 'ft')
+    True
+    >>> ASP.inf_pump.ID, ASP.recir_pump.ID
+    ('ASP_inf', 'ASP_recir')
+    >>> round(ASP.outs[2].imol['N2'] - ASP.ins[1].imol['N2'], 9)
+    0.0
+    >>> round(ASP.outs[0].iconc['CO2'], 1)  # dissolved gas passes through, mg/L
+    10.0
 
     References
     ----------

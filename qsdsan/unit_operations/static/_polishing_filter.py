@@ -112,6 +112,34 @@ class PolishingFilter(SanUnit):
         Other keyword arguments (e.g., ``t_wall``, ``t_slab`` for aerobic
         concrete dimensions; ``_t_wall_an``, ``_t_slab_an`` for anaerobic).
 
+    Examples
+    --------
+    >>> from math import ceil, pi
+    >>> import qsdsan as qs
+    >>> from qsdsan.utils import create_example_wwt_components
+    >>> qs.main_flowsheet.clear()
+    >>> cmps = create_example_wwt_components()
+    >>> inf = qs.WasteStream('pf_inf', Substrate=20, H2O=2000, units='kg/hr')
+    >>> pf = qs.sanunits.PolishingFilter(
+    ...     'PF', ins=(inf, 'pf_rec', 'pf_air'),
+    ...     outs=('pf_biogas', 'pf_eff', 'pf_waste', 'pf_air_out'),
+    ...     filter_type='anaerobic', biomass_ID='X', biodegradability=1,
+    ...     solids_conc=0., include_degassing_membrane=True, T=None)
+    >>> pf.biodegradability, pf.H_ceiling
+    (1.0, 0.95)
+    >>> pf.simulate()
+    >>> pf.N_degasser == ceil(pf.Q_cmd / 30)
+    True
+    >>> pf.heat_exchanger.outs[0].T == inf.T
+    True
+    >>> pf.lift_pump.ID
+    'PF_lift'
+    >>> D = pf.design_results
+    >>> D['Packing LDPE'] == D['Packing HDPE']
+    True
+    >>> round(pf.D - (D['Total volume'] / pf.N_filter) / (pi / 4 * pf.d**2), 9)
+    0.0
+
     References
     ----------
     .. [1] Shoener et al., Design of Anaerobic Membrane Bioreactors for the
