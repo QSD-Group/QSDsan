@@ -94,6 +94,9 @@ class Reactor(SanUnit, PressureVessel, isabstract=True):
     _F_BM_default = PressureVessel._F_BM_default
 
     _vessel_material = 'Stainless steel 316'
+    # ``SanUnit.__init__`` does not call ``Unit.__init__``, which is what applies
+    # design-input defaults in newer BioSTEAM (``vessel_material_grade``, None = first grade)
+    _vessel_material_grade = None
 
     def __init__(self, ID='', ins=None, outs=(), include_construction=True, *,
                  P=101325, tau=0.5, V_wf=0.8,
