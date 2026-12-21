@@ -16,6 +16,7 @@ for license details.
 __all__ = (
     'test_aerobic_polishing_filter_no_negative_O2_in_outlets',
     'test_aerobic_polishing_filter_no_O2_double_count_in_air_out',
+    'test_aerobic_polishing_filter_decomp_without_growth',
     'test_anaerobic_polishing_filter_no_air_injection',
     )
 
@@ -127,6 +128,84 @@ def test_aerobic_polishing_filter_no_O2_double_count_in_air_out():
     )
 
 
+def test_aerobic_polishing_filter_decomp_without_growth():
+    import qsdsan as qs
+
+    cases = (
+        ({}, True, True, 0.2028),
+        ({'X_growth': 0.}, True, False, 0.26),
+        ({'biodegradability': 0.5}, True, True, 0.5607),
+        ({'X_decomp': 0.}, False, True, 0.78),
+        ({'X_decomp': 0., 'X_growth': 0.}, False, False, 1.0),
+    )
+    for idx, (kwargs, expected_decomp, expected_growth, expected_aa) in enumerate(cases):
+        qs.main_flowsheet.clear()
+        _make_polishing_filter_cmps()
+        influent = qs.WasteStream(f'pf_case_inf_{idx}', AceticAcid=1, H2O=100, units='kg/hr')
+        pf = qs.sanunits.PolishingFilter(
+            f'PF_case_{idx}',
+            ins=(influent, qs.WasteStream(f'pf_case_rec_{idx}'),
+                 qs.WasteStream(f'pf_case_air_{idx}', phase='g')),
+            outs=(f'pf_case_bg_{idx}', f'pf_case_eff_{idx}',
+                  f'pf_case_waste_{idx}', f'pf_case_air_out_{idx}'),
+            filter_type='aerobic',
+            biomass_ID='Biomass',
+            split=_SPLIT,
+            solids=('Biomass',),
+            **kwargs,
+        )
+        pf.run()
+        assert bool(pf.decomp_rxns) is expected_decomp
+        assert bool(pf.growth_rxns) is expected_growth
+        aa_out = pf.outs[1].imass['AceticAcid'] + pf.outs[2].imass['AceticAcid']
+        assert abs(aa_out - expected_aa) <= 1e-4
+        assert pf.outs[1].imol['O2'] >= -1e-12
+        assert pf.outs[2].imol['O2'] >= -1e-12
+        if not expected_decomp and not expected_growth:
+            assert pf.i_rm is None
+        else:
+            assert pf.i_rm is not None
+            assert len(pf.i_rm) == 1
+
+    # Dict biodegradability selects only biodegradable non-biomass components.
+    qs.main_flowsheet.clear()
+    _make_polishing_filter_cmps()
+    influent = qs.WasteStream('pf_bd_inf', AceticAcid=1, CH4=0.1, H2O=100, units='kg/hr')
+    pf_dict = qs.sanunits.PolishingFilter(
+        'PF_dict',
+        ins=(influent, qs.WasteStream('pf_bd_rec'), qs.WasteStream('pf_bd_air', phase='g')),
+        outs=('pf_bd_bg', 'pf_bd_eff', 'pf_bd_waste', 'pf_bd_air_out'),
+        filter_type='aerobic',
+        biomass_ID='Biomass',
+        X_growth=0.,
+        biodegradability={'AceticAcid': 0.5, 'Biomass': 1.0, 'CH4': 1.0},
+        split=_SPLIT,
+        solids=('Biomass',),
+    )
+    pf_dict.run()
+    assert pf_dict.decomp_rxns.reactants == ('AceticAcid',)
+    assert not pf_dict.growth_rxns
+    aa_out = pf_dict.outs[1].imass['AceticAcid'] + pf_dict.outs[2].imass['AceticAcid']
+    assert abs(aa_out - (1 - 0.74 * 0.5)) <= 1e-4
+
+    # Zero biodegradability with X_growth=0 leaves both reaction sets empty.
+    pf_zero = qs.sanunits.PolishingFilter(
+        'PF_zero_bd',
+        ins=(influent.copy('pf_z_inf'), qs.WasteStream('pf_z_rec'),
+             qs.WasteStream('pf_z_air', phase='g')),
+        outs=('pf_z_bg', 'pf_z_eff', 'pf_z_waste', 'pf_z_air_out'),
+        filter_type='aerobic',
+        biomass_ID='Biomass',
+        X_growth=0.,
+        biodegradability=0,
+        split=_SPLIT,
+        solids=('Biomass',),
+    )
+    pf_zero.run()
+    assert not pf_zero.decomp_rxns
+    assert pf_zero.i_rm is None
+
+
 def test_anaerobic_polishing_filter_no_air_injection():
     import qsdsan as qs
     qs.main_flowsheet.clear()
@@ -154,4 +233,6 @@ def test_anaerobic_polishing_filter_no_air_injection():
 
 if __name__ == '__main__':
     test_aerobic_polishing_filter_no_negative_O2_in_outlets()
+    test_aerobic_polishing_filter_no_O2_double_count_in_air_out()
+    test_aerobic_polishing_filter_decomp_without_growth()
     test_anaerobic_polishing_filter_no_air_injection()
