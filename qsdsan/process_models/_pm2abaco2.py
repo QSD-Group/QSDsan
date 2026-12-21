@@ -354,7 +354,7 @@ def ph_abaco(ph, ph_max, ph_min, ph_opt):
     :param ph_opt: optimum pH [unitless]
     :return: pH component of overall growth equation [unitless]
     '''
-    return ((ph - ph_min) * (ph - ph_max)**2)/((ph_opt - ph_min)*((ph_opt - ph_min) * (ph - ph_opt) - (ph_opt - ph_max) * (ph_opt + ph_min - 2 * ph)))
+    return ((ph - ph_max) * (ph - ph_min)**2)/((ph_opt - ph_min)*((ph_opt - ph_min) * (ph - ph_opt) - (ph_opt - ph_max) * (ph_opt + ph_min - 2 * ph)))
 
 # Monod inhibition model of ABACO-2
 def oxygen_ihibition_abaco(substrate, half_sat_const, half_sat_const_inhibit):
@@ -364,7 +364,7 @@ def oxygen_ihibition_abaco(substrate, half_sat_const, half_sat_const_inhibit):
     :param half_sat_const_inhibit: K_I_O2_NIT [g O2/m^3]
     :return: rate [unitless]
     '''    
-    return (substrate / (half_sat_const + substrate) * (1 + substrate / half_sat_const_inhibit)) 
+    return (substrate / (half_sat_const + substrate) / (1 + substrate / half_sat_const_inhibit)) 
 
 def rhos_pm2abaco2(state_arr, params):
 
@@ -528,12 +528,12 @@ def rhos_pm2abaco2(state_arr, params):
     rhos[30] = mu_max_NIT * temperature_abaco(temp, temp_max_NIT, temp_min_NIT, temp_opt_NIT) \
         * ph_abaco(ph, ph_max_NIT, ph_min_NIT, ph_opt_NIT) * oxygen_ihibition_abaco(S_O2, K_S_O2_NIT, K_I_O2_NIT) \
         * monod(S_NH, K_S_NH_NIT, 1) * X_NIT
-    rhos[31] = theta_NIT * 0.05 * mu_max_NIT * X_NIT
+    rhos[31] = theta_NIT**(temp - 293.15) * 0.05 * mu_max_NIT * X_NIT
 
     rhos[32] = mu_max_HET * temperature_abaco(temp, temp_max_HET, temp_min_HET, temp_opt_HET) \
         * ph_abaco(ph, ph_max_HET, ph_min_HET, ph_opt_HET) * monod(S_O2, K_S_O2_HET, 1) \
         * monod(S_NH, K_S_NH_HET, 1) * monod(S_G, K_S_G_HET, 1) * X_HET    
-    rhos[33] = theta_HET * 0.2 * mu_max_HET * X_HET
+    rhos[33] = theta_HET**(temp - 293.15) * 0.2 * mu_max_HET * X_HET
 
     return rhos
 
@@ -773,11 +773,11 @@ class PM2ABACO2(CompiledProcesses):
               Biodegradable soluble organic matter (BSMO) half-saturation constant for heterotrophic bacteria, in [g COD/m^3]
               The default is 0.32.       
     theta_NIT: float, optional
-              Coefficient dependent on the temperature for nitrifying bacteria, in [K]
-              The default is 274.1.       
+              Temperature coefficient for nitrifying bacteria decay (referenced to 20 C / 293.15 K), in [unitless]
+              The default is 1.1.       
     theta_HET: float, optional
-              Coefficient dependent on the temperature for heterotrophic bacteria, in [K]
-              The default is 274.07.       
+              Temperature coefficient for heterotrophic bacteria decay (referenced to 20 C / 293.15 K), in [unitless]
+              The default is 1.07.       
     path : str, optional
               Alternative file path for the Petersen matrix.
               The default is None.
@@ -831,23 +831,19 @@ class PM2ABACO2(CompiledProcesses):
     
     >>> state_arr = np.append(cmps.kwarray(init_cond), [1000, 298, 112.6, 7])   # flowrate, temperature,irradiance, & pH
     >>> pm2abaco2.rate_function(state_arr)
-    array([ 4.437e+00,  1.420e+02,  5.621e-01,  5.621e-01,  5.621e-01,
-            2.480e+00,  3.043e+02,  1.935e+02,  8.856e+00,  2.474e+01,
-            7.904e+01,  2.093e+00,  7.992e+00,  6.742e+01,  1.861e+02,
-            1.109e+02,  5.076e+00,  1.513e+01,  3.267e+01,  2.455e+00,
-            9.375e+00,  4.579e+01,  1.861e+02,  1.109e+02,  5.076e+00,
-            1.513e+01,  3.269e+01,  2.456e+00,  9.378e+00,  4.582e+01,
-           -1.635e+01,  2.056e+02, -2.379e+02,  5.591e+03])
+    array([  4.437, 142.045,   0.562,   0.562,   0.562,   2.48 , 304.319,
+           193.505,   8.856,  24.737,  79.042,   2.093,   7.992,  67.419,
+           186.095, 110.903,   5.076,  15.127,  32.669,   2.455,   9.375,
+            45.795, 186.075, 110.903,   5.076,  15.126,  32.691,   2.456,
+             9.378,  45.822,   8.959,   1.191,  47.586,  28.323])
 
     >>> pm2abaco2.set_parameters(I_opt = 200) # Change optimal irradiance
     >>> pm2abaco2.rate_function(state_arr)
-    array([ 4.437e+00,  1.420e+02,  5.621e-01,  5.621e-01,  5.621e-01,
-            2.480e+00,  2.994e+02,  2.100e+02,  9.609e+00,  3.417e+01,
-            1.092e+02,  2.093e+00,  7.992e+00,  6.742e+01,  1.719e+02,
-            1.109e+02,  5.076e+00,  1.962e+01,  4.237e+01,  2.455e+00,
-            9.375e+00,  4.579e+01,  1.719e+02,  1.109e+02,  5.076e+00,
-            1.962e+01,  4.240e+01,  2.456e+00,  9.378e+00,  4.582e+01,
-           -1.635e+01,  2.056e+02, -2.379e+02,  5.591e+03])
+    array([  4.437, 142.045,   0.562,   0.562,   0.562,   2.48 , 299.409,
+           209.95 ,   9.609,  34.175, 109.197,   2.093,   7.992,  67.419,
+           171.898, 110.903,   5.076,  19.621,  42.373,   2.455,   9.375,
+            45.795, 171.874, 110.903,   5.076,  19.618,  42.4  ,   2.456,
+             9.378,  45.822,   8.959,   1.191,  47.586,  28.323])
     '''
 
     _shared_params = ('Y_CH_PHO', 'Y_LI_PHO', 'Y_X_ALG_PHO',
@@ -881,7 +877,7 @@ class PM2ABACO2(CompiledProcesses):
                 mu_max_NIT=0.75, mu_max_HET=3.4, temp_min_NIT=265, temp_max_NIT=311, temp_opt_NIT=293,
                 temp_min_HET=270, temp_max_HET=315, temp_opt_HET=298, ph_min_NIT=2, ph_max_NIT=13.4, ph_opt_NIT=9,
                 ph_min_HET=6, ph_max_HET=12, ph_opt_HET=9, K_S_O2_NIT=1.08, K_I_O2_NIT=104.9, K_S_O2_HET=1.98,
-                K_S_NH_NIT=1.0, K_S_NH_HET=0.5, K_S_G_HET=0.32, theta_NIT=274.1, theta_HET=274.07,
+                K_S_NH_NIT=1.0, K_S_NH_HET=0.5, K_S_G_HET=0.32, theta_NIT=1.1, theta_HET=1.07,
                 path=None, **kwargs):
 
         if not path: path = _path

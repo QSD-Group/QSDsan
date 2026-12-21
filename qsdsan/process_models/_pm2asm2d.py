@@ -951,7 +951,7 @@ class PM2ASM2d(CompiledProcesses):
             if parameters['Q_P_min'] < self.Th_Q_P_min:
                 raise ValueError(f'Value for Q_P_min must not be less than the '
                                  f'theoretical minimum {self.Th_Q_P_min}')
-        self.rate_function.set_param(**parameters)
+        self.rate_function.set_params(**parameters)
 
     @property
     def Th_Q_N_min(self):

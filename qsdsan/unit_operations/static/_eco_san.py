@@ -250,8 +250,8 @@ class EcoSanBioCost(SanUnit):
     def _design(self):
         design = self.design_results
         constr = self.construction
-        design['FRP'] = constr[0].quantity = self.FRP
-        design['Pump'] = constr[1].quantity = self.pump_ammount
+        design['Pump'] = constr[0].quantity = self.pump_ammount
+        design['FRP'] = constr[1].quantity = self.FRP
         self.add_construction(add_cost=False)
 
     def _cost(self):
@@ -355,8 +355,8 @@ class EcoSanECR(SanUnit, Decay):
     def _design(self):
         design = self.design_results
         constr = self.construction
-        design['Metal'] = constr[0].quantity = self.electrode
-        design['Pump'] = constr[1].quantity = self.pump
+        design['Pump'] = constr[0].quantity = self.pump
+        design['Metal'] = constr[1].quantity = self.electrode
         self.add_construction(add_cost=False)
 
 
@@ -531,8 +531,15 @@ class EcoSanPrimary(SepticTank):
     '''
 
     def __init__(self, ID='', ins=None, outs=(), thermo=None, init_with='WasteStream',
+                 degraded_components=('OtherSS',),
+                 if_capture_biogas=False,
+                 if_N2O_emission=True,
                  if_with_MBR=False, sludge_moisture_content=0.95, **kwargs):
-        SanUnit.__init__(self, ID, ins, outs, thermo=thermo, init_with=init_with, F_BM_default=1)
+        Decay.__init__(self, ID, ins, outs, thermo=thermo,
+                       init_with=init_with, F_BM_default=1,
+                       degraded_components=degraded_components,
+                       if_capture_biogas=if_capture_biogas,
+                       if_N2O_emission=if_N2O_emission,)
         self.sludge_moisture_content = sludge_moisture_content
         self._if_with_MBR = None # initialize the attr
         self.if_with_MBR = if_with_MBR
@@ -544,7 +551,7 @@ class EcoSanPrimary(SepticTank):
         self.construction = [Construction(item='FRP', linked_unit=self, quantity_unit='kg'),]
 
     def _refresh_data(self):
-        sheet_name = 'with_MBR' if not self.if_with_MBR else 'without_MBR'
+        sheet_name = 'with_MBR' if self.if_with_MBR else 'without_MBR'
         data = load_data(path=primary_path, sheet=sheet_name)
         for para in data.index:
             value = float(data.loc[para]['expected'])
