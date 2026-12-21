@@ -132,7 +132,10 @@ class SludgeThickening(SanUnit, Splitter):
         mc = self.sludge_moisture
         mixed_F_mass = mixed.F_mass
         if mixed_F_mass == 0: # empty streams
+            eff.empty()
+            sludge.empty()
             split = 0
+            self.SKIPPED = True
         else:
             mixed_mc = mixed.imass['Water']/mixed_F_mass
             if mixed_mc < mc: # not enough water in the feeds
@@ -146,13 +149,22 @@ class SludgeThickening(SanUnit, Splitter):
                 solubles, solids = self.solubles, self.solids
                 sludge.copy_flow(mixed)
                 solids_mass = sludge.imass[solids].sum()
-                sludge.imass[('Water', *solubles)] *= \
-                    (solids_mass/(1-mc)-solids_mass)/(mixed_F_mass-solids_mass)
-                eff.mass = mixed.mass - sludge.mass
-                split = mixed.mass.value.copy()
-                idx = np.where(mixed.mass!=0)
-                split[idx] = eff.mass[idx]/mixed.mass[idx]
-                self.SKIPPED = False
+                water_mass = mixed.imass['Water']
+                liq_mass = mixed_F_mass - solids_mass
+                denom = water_mass - mc * liq_mass
+                if denom <= 0:
+                    sludge.copy_like(mixed)
+                    eff.empty()
+                    split = 0
+                    self.SKIPPED = True
+                else:
+                    frac_to_sludge = min(1., mc * solids_mass / denom)
+                    sludge.imass[solubles] *= frac_to_sludge
+                    eff.mass = mixed.mass - sludge.mass
+                    split = mixed.mass.value.copy()
+                    idx = np.where(mixed.mass!=0)
+                    split[idx] = eff.mass[idx]/mixed.mass[idx]
+                    self.SKIPPED = False
         self._isplit = self.components.isplit(split)
 
 
@@ -160,26 +172,17 @@ class SludgeThickening(SanUnit, Splitter):
     def _mc_at_split(split, solubles, mixed, eff, sludge, target_mc):
         eff.imass[solubles] = mixed.imass[solubles] * split
         sludge.imass[solubles] = mixed.imass[solubles] - eff.imass[solubles]
+        if sludge.F_mass == 0: return -target_mc
         mc = sludge.imass['Water'] / sludge.F_mass
         return mc-target_mc
 
 
     def _run(self):
         eff, sludge = self.outs
-        solubles, solids = self.solubles, self.solids
-
         mixed = self._mixed
         mixed.mix_from(self.ins)
         eff.T = sludge.T = mixed.T
-        sludge.copy_flow(mixed, solids, remove=True) # all solids go to sludge
-        eff.copy_flow(mixed, solubles)
-
         self._set_split_at_mc()
-        flx.IQ_interpolation(
-            f=self._mc_at_split, x0=1e-3, x1=1.-1e-3,
-            args=(solubles, mixed, eff, sludge, self.sludge_moisture),
-            checkbounds=False)
-        self._set_split_at_mc() #!!! not sure if still needs this
 
 
     def _cost(self):
@@ -278,7 +281,7 @@ class BeltThickener(SludgeThickening):
 
     def _cost(self):
         super()._cost()
-        self.power_utility.rate += self.power_demand * self.N_thickener
+        self.power_utility.consumption = 0. if self.SKIPPED else self.power_demand * self.N_thickener
 
 
     @property
@@ -331,7 +334,7 @@ class SludgeCentrifuge(SludgeThickening, bst.units.SolidsCentrifuge):
     
     _units = {'Total pump stainless steel': 'kg',
               'Total pipe stainless steel': 'kg',
-              'Centrifige stainless steel': 'kg',
+              'Centrifuge stainless steel': 'kg',
               'Total stainless steel': 'kg'}
 
     def __init__(self, ID='', ins=None, outs=(), thermo=None, init_with='WasteStream',
@@ -343,11 +346,6 @@ class SludgeCentrifuge(SludgeThickening, bst.units.SolidsCentrifuge):
                                   solids=solids, disposal_cost=disposal_cost)
         self.include_construction = include_construction
         self.centrifuge_type = centrifuge_type
-        ID = self.ID
-        eff = self.outs[0].proxy(f'{ID}_eff')
-        sludge = self.outs[1].proxy(f'{ID}_sludge')
-        self.effluent_pump = SludgePump(f'.{ID}_eff_pump', ins=eff, init_with=init_with)
-        self.sludge_pump = SludgePump(f'.{ID}_sludge_pump', ins=sludge, init_with=init_with)
 
     _run = SludgeThickening._run
 
@@ -365,12 +363,18 @@ class SludgeCentrifuge(SludgeThickening, bst.units.SolidsCentrifuge):
         # when rated capacity (80, 170]: weight = 4000 lb
         # when rated capacity > 170 GPM, use a combination of large and small centrifuges
         
-        D['Number of large centrifuge'] = floor(self.F_vol_in*_m3_to_gal/60/170)
-        D['Number of small centrifuge'] = 0
-        if self.F_vol_in*_m3_to_gal/60 - D['Number of large centrifuge']*170 <= 80:
-            D['Number of small centrifuge'] = 1
+        flow_gpm = self.F_vol_in*_m3_to_gal/60
+        if flow_gpm <= 0:
+            D['Number of large centrifuge'] = 0
+            D['Number of small centrifuge'] = 0
         else:
-            D['Number of large centrifuge'] += 1
+            D['Number of large centrifuge'] = floor(flow_gpm/170)
+            D['Number of small centrifuge'] = 0
+            rem = flow_gpm - D['Number of large centrifuge']*170
+            if rem > 80:
+                D['Number of large centrifuge'] += 1
+            elif rem > 0:
+                D['Number of small centrifuge'] = 1
         
         D['Centrifuge stainless steel'] = (4000*D['Number of large centrifuge'] + 2500*D['Number of small centrifuge'])*_lb_to_kg
         total_steel = D['Total stainless steel'] = D['Total pump stainless steel'] + D['Total pipe stainless steel'] + D['Centrifuge stainless steel']
@@ -435,8 +439,8 @@ class SludgeSeparator(SanUnit):
         SanUnit.__init__(self, ID, ins, outs, thermo, init_with, **kwargs)
 
         data = load_data(path=separator_path)
-        self.split = split or dct_from_str(data.loc['split']['expected'])
-        self.settled_frac = settled_frac or float(data.loc['settled_frac']['expected'])
+        self.split = dct_from_str(data.loc['split']['expected']) if split is None else split
+        self.settled_frac = float(data.loc['settled_frac']['expected']) if settled_frac is None else settled_frac
         del data
 
 
@@ -447,6 +451,11 @@ class SludgeSeparator(SanUnit):
             sol.imass['H2O'] = 0
             msg = 'Negative water content calculated for settled solids, ' \
                 'try smaller split or larger settled_frac.'
+            warn(msg)
+        elif sol.imass['H2O'] > influent.imass['H2O']:
+            sol.imass['H2O'] = influent.imass['H2O']
+            msg = 'Calculated water content for settled solids exceeds influent water, ' \
+                'clamping settled solids water to influent water.'
             warn(msg)
         liq.imass['H2O'] = influent.imass['H2O'] - sol.imass['H2O']
         return liq, sol
@@ -464,6 +473,7 @@ class SludgeSeparator(SanUnit):
             sol.mass *= self.split
             liq.mass -= sol.mass
         else:
+            sol.empty()
             for var in self.split.keys():
                 if var == 'TS':
                     sol.imass['OtherSS'] = split[var] * waste.imass['OtherSS']
@@ -483,8 +493,10 @@ class SludgeSeparator(SanUnit):
 
         # Adjust total mass of of the settled solids by changing water content.
         liq, sol = self._adjust_solid_water(waste, liq, sol)
-        sol._COD = sol._COD if not sol_COD else sol_COD / sol.F_vol
-        liq._COD = liq._COD if not liq_COD else liq_COD / liq.F_vol
+        if sol_COD is not None:
+            sol._COD = sol_COD / sol.F_vol if sol.F_vol > 0 else 0.
+        if liq_COD is not None:
+            liq._COD = liq_COD / liq.F_vol if liq.F_vol > 0 else 0.
 
 
     @property

@@ -136,6 +136,10 @@ class DryingBed(SanUnit, Decay):
 
         # Adjust water content in the dried solids
         sol_frac = self.sol_frac
+        if sol.F_mass == 0:
+            evaporated.empty()
+            sol._COD = 0.
+            return
         solid_content = 1 - sol.imass['H2O']/sol.F_mass
         if solid_content > sol_frac:
             msg = f'Solid content of the solid after COD removal is {solid_content:.2f}, '\
@@ -144,9 +148,11 @@ class DryingBed(SanUnit, Decay):
             warn(msg, stacklevel=3)
             evaporated.empty()
         else:
-            sol.imass['H2O'] = (sol.F_mass-sol.imass['H2O'])/sol_frac
+            dry_mass = sol.F_mass - sol.imass['H2O']
+            sol.imass['H2O'] = dry_mass * (1 - sol_frac) / sol_frac
+            evaporated.empty()
             evaporated.imass['H2O'] = waste.imass['H2O'] - sol.imass['H2O']
-        sol._COD = sol_COD*1e3/sol.F_vol
+        sol._COD = sol_COD*1e3/sol.F_vol if sol.F_vol > 0 else 0.
 
 
     def _design(self):
@@ -177,6 +183,7 @@ class DryingBed(SanUnit, Decay):
 
         for i in self.construction:
             self.F_BM[i.item.ID] = 1
+        self.add_construction()
 
     @property
     def tau(self):

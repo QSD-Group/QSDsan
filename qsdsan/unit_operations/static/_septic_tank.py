@@ -137,7 +137,6 @@ class SepticTank(SanUnit, Decay):
         treated, CH4, N2O, sludge, struvite = self.outs
         
         Decay._first_order_run(self, CH4=CH4, N2O=N2O)
-        treated.imass['OtherSS'] = waste.imass['OtherSS'] # affects other elements (e.g., K recovery)
         remaining_COD = treated._COD * treated.F_vol / 1e3
 
         # P recovery
@@ -150,7 +149,8 @@ class SepticTank(SanUnit, Decay):
         if self.if_generate_struvite:
             cmps = self.components
             MW_P = 30.97
-            MgOH2.imol['MagnesiumHydroxide'] = (self.orthoP_post/MW_P/self.Mg_dose)/24  # mol Mg(OH)2 per hr
+            # 1:1 molar Mg(OH)2:P stoichiometry in kmol/hr
+            MgOH2.imol['MagnesiumHydroxide'] = waste.imass['P'] * P_recovery / MW_P
             struvite_production_time = waste.imass['P'] * self.P_recovery / cmps.Struvite.i_P  # kg (NH4)MgPO4•6(H2O) / hr
             struvite_stream = sludge if self.if_struvite_in_sludge else struvite
             struvite_stream.imass['Struvite'] = struvite_production_time
@@ -160,11 +160,12 @@ class SepticTank(SanUnit, Decay):
         # Assuming `Mg`, `Ca`, and `OtherSS` all go to sludge
         sludge.copy_flow(treated, IDs=('Ca', 'Mg', 'OtherSS'), remove=True)
         sludge_mc = self.sludge_moisture_content
-        sludge_water = sludge.F_mass/(1-sludge_mc)  # sludge total mass == sludge dry mass at this stage (no water has been added)
-        treated_water = max(0, waste.imass['H2O']-sludge_water) # all mass goes to sludge if the target moisture content is higher than the incoming moisture content
+        sludge_water_req = sludge.F_mass * sludge_mc / (1 - sludge_mc) # dry mass * mc / (1 - mc)
+        sludge_water = min(waste.imass['H2O'], sludge_water_req)
+        treated_water = max(0., waste.imass['H2O'] - sludge_water) # all water goes to sludge if target moisture cannot be met
 
         # Allocate solubles based on the water content
-        ratio = treated_water/waste.imass['H2O']  # ratio that remains in the treated liquid
+        ratio = treated_water/waste.imass['H2O'] if waste.imass['H2O'] > 0 else 0. # ratio that remains in the treated liquid
         treated_prior_allocation = treated.mass
         treated_after_allocation = treated.mass * ratio
         sludge.mass += treated_prior_allocation - treated_after_allocation
@@ -173,9 +174,9 @@ class SepticTank(SanUnit, Decay):
         treated.imass['H2O'] = treated_water
 
         # Update the COD content of treated liquid and sludge
-        if ratio == 0: treated._COD = 0
+        if ratio == 0 or treated.F_vol == 0: treated._COD = 0.
         else: treated._COD = remaining_COD * ratio * 1e3 / treated.F_vol
-        sludge._COD = remaining_COD * (1-ratio) * 1e3 / sludge.F_vol
+        sludge._COD = remaining_COD * (1-ratio) * 1e3 / sludge.F_vol if sludge.F_vol > 0 else 0.
 
 
     def _design(self):
