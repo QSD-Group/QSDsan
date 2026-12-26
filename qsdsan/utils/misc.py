@@ -96,7 +96,7 @@ def copy_attr(new, original, skip=(), same=(), slots=None):
             value = getattr(original, slot)
             if slot in same:
                 setattr(new, slot, value)
-                return new
+                continue
             else:
                 if hasattr(value, 'copy'):
                     new_value = value.copy()
@@ -149,7 +149,7 @@ def register_with_prefix(obj, prefix, ID):
         The original ID.
     '''
     registry = obj.registry
-    if ID == '' or None:
+    if ID == '' or ID is None:
         data = registry.data
         ID = obj._take_ticket()
         full_ID = prefix+'_'+ID if prefix else ID
