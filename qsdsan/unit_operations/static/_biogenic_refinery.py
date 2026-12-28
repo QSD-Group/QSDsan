@@ -121,7 +121,7 @@ class BiogenicRefineryCarbonizerBase(SanUnit):
         biochar, gas, N2O = self.outs
         biochar.copy_like(self.ins[0])
         gas.phase = N2O.phase = 'g'
-        gas.T = self.pyrolysis_temp
+        gas.T = self.pyrolysis_temp + 273.15
 
         # Moisture content
         mc = waste.imass['H2O']/waste.F_mass if waste.F_mass!=0 else 0
@@ -134,8 +134,8 @@ class BiogenicRefineryCarbonizerBase(SanUnit):
         biochar.imass['C'] = waste.COD * self.carbon_COD_ratio * waste.F_vol / 1e3 * (1 - self.pyrolysis_C_loss)
         NPK = ('N', 'P', 'K')
         for element in NPK:
-            biochar.imass[element] *= 1 - getattr(self, f'pyrolysis_{element}_loss')
-        biochar.imass['OtherSS'] = biochar_prcd - biochar.imass[('C', *NPK)].sum()
+            biochar.imass[element] = waste.imass[element] * (1 - getattr(self, f'pyrolysis_{element}_loss'))
+        biochar.imass['OtherSS'] = max(0., biochar_prcd - biochar.imass[('C', *NPK)].sum())
         biochar.imass['H2O'] = 0.025 * biochar.F_mass # kg H2O / hr with 2.5% moisture content
 
         # Daily run time for the influent waste
@@ -389,6 +389,8 @@ class BiogenicRefineryGrinder(SanUnit):
         waste_out = self.outs[0]
         waste_out.copy_like(waste_in)
 
+        if waste_in.F_mass == 0:
+            return
         mc_in = waste_in.imass['H2O'] / waste_in.F_mass # fraction
         mc_out = self.moisture_content_out
         if mc_in < mc_out:
@@ -396,7 +398,7 @@ class BiogenicRefineryGrinder(SanUnit):
                                f'is smaller than the desired moisture content ({mc_out:.2f}).')
         TS_in = waste_in.F_mass - waste_in.imass['H2O'] # kg TS dry/hr
         waste_out.imass['H2O'] = TS_in/(1-mc_out)*mc_out
-        waste_out._COD = waste_in.COD * waste_in.F_vol / waste_out.F_vol
+        waste_out._COD = waste_in.COD * waste_in.F_vol / waste_out.F_vol if waste_out.F_vol else 0.
 
     def _design(self):
         self.design_results['Steel'] = self.construction[0].quantity = self.grinder_steel
@@ -488,7 +490,7 @@ class BiogenicRefineryHHX(SanUnit):
         hot_gas_out = self.outs[0]
         hot_gas_out.copy_like(hot_gas_in)
         hot_gas_out.phase = hot_gas_in.phase = 'g'
-        hot_gas_out.T = self.hhx_temp
+        hot_gas_out.T = self.hhx_temp + 273.15
 
         # # The following codes can be used to calculate the heat that was delivered to the HHX
         # # Yalin Li updated L. Stetson Rowles' codes on 2022-09-10
@@ -613,6 +615,10 @@ class BiogenicRefineryHHXdryer(SanUnit):
         waste_out.copy_like(self.ins[0])
         heat_in.phase = N2O.phase = CH4.phase = 'g'
 
+        if waste_in.F_mass == 0:
+            N2O.empty()
+            CH4.empty()
+            return
         # Calculate heat needed to dry to the desired moisture content
         mc_in = waste_in.imass['H2O'] / waste_in.F_mass # fraction
         mc_out = self.moisture_content_out
@@ -642,10 +648,13 @@ class BiogenicRefineryHHXdryer(SanUnit):
         N2O.imass['N2O'] = drying_NH3_to_air * self.NH3_to_N2O # kg N2O /hr
 
         # 44/12/16 are the molecular weights of CO2, C, and CH4, respectively
+        # Convert emitted C from kg/hr to g COD/hr to match waste_in.COD * waste_in.F_vol
+        C_loss_COD = ((drying_CO2_to_air/44*12 + drying_CH4_to_air/16*12)
+                      / self.carbon_COD_ratio * 1e3) if self.carbon_COD_ratio else 0.
         waste_out._COD = (
-            waste_in.COD*waste_in.F_vol -
-            (drying_CO2_to_air/44*12+drying_CH4_to_air/16*12) / self.carbon_COD_ratio
-            ) / waste_out.F_vol
+            (waste_in.COD*waste_in.F_vol - C_loss_COD) / waste_out.F_vol
+            if waste_out.F_vol else 0.
+            )
 
         # 17/14 are the molecular weights of NH3/N, respectively
         waste_out.imass['N'] -= drying_NH3_to_air / 17 * 14
@@ -925,7 +934,7 @@ class BiogenicRefineryOHX(SanUnit):
         hot_gas_out = self.outs[0]
         hot_gas_out.copy_like(hot_gas_in)
         hot_gas_out.phase = hot_gas_in.phase = 'g'
-        hot_gas_out.T = self.ohx_temp
+        hot_gas_out.T = self.ohx_temp + 273.15
 
         # # The following codes can be used to calculate the power that was delivered to the ORC
         # self.power_delivery_orc = \
@@ -1020,12 +1029,13 @@ class BiogenicRefineryPollutionControl(SanUnit):
     def _run(self):
         gas_in, N2O_in = self.ins
         gas_out, N2O_out = self.outs
+        gas_out.copy_like(gas_in)
         gas_in.phase = N2O_in.phase = gas_out.phase = N2O_out.phase = 'g'
 
         self.daily_run_time = self.uptime_ratio * 24 # hr/d
 
         # Set temperature
-        gas_out.T = self.catalyst_temp
+        gas_out.T = self.catalyst_temp + 273.15
 
         # N2O emissions
         N2O_out.imass['N2O'] = N2O_in.imass['N2O'] * 0.9 # kg N2O / hr
@@ -1152,13 +1162,20 @@ class BiogenicRefineryScrewPress(SludgeSeparator):
 
         sol_COD = cake_sol.COD * cake_sol.F_vol if cake_sol.COD else 0
         cake_sol.imass['H2O'] = 0
-        cake_sol_mass = cake_sol.F_mass / self.cake_solids_TS
-        cake_sol.imass['H2O'] = cake_water = cake_sol_mass - cake_sol.F_mass
-        if sol_COD: cake_sol._COD = sol_COD / cake_sol.F_vol
+        cake_sol_mass = cake_sol.F_mass / self.cake_solids_TS if cake_sol.F_mass else 0.
+        cake_water = cake_sol_mass - cake_sol.F_mass
+        liq_water = waste.imass['H2O'] - cake_water
+        if liq_water < 0:
+            warn('Negative water content calculated for liquid effluent, '
+                 'adjusting cake water to available influent water.')
+            cake_water = waste.imass['H2O']
+            liq_water = 0.
+        cake_sol.imass['H2O'] = cake_water
+        if sol_COD and cake_sol.F_vol: cake_sol._COD = sol_COD / cake_sol.F_vol
 
         liq_COD = liq.COD * liq.F_vol if liq.COD else 0
-        liq.imass['H2O'] = waste.imass['H2O'] - cake_water
-        if liq_COD: liq._COD = liq_COD / liq.F_vol
+        liq.imass['H2O'] = liq_water
+        if liq_COD and liq.F_vol: liq._COD = liq_COD / liq.F_vol
 
         waste_TS = waste.F_mass - waste.imass['H2O']
         polymer.imass['Polyacrylamide'] = self.dewatering_polymer_dose * waste_TS / 1000 # kg polymer / hr
@@ -1250,22 +1267,27 @@ class BiogenicRefineryStruvitePrecipitation(SanUnit):
 
         Mg_molar_split = self.Mg_molar_split
         sum_splits = sum(Mg_molar_split)
+        if sum_splits <= 0:
+            raise ValueError(f'Sum of `Mg_molar_split` must be positive, not {sum_splits}.')
         Mg_dose, P_rec = self.Mg_dose, self.P_rec
-        # Total P recovered [kmol P/hr]
-        P_recovered = waste.imol['P'] * P_rec
-        treated.imol['P'] =  waste.imol['P'] - P_recovered
+        # Total P recovered [kmol P/hr], capped by available NH3 (1:1 mol/mol N:P in struvite)
+        P_recovered = min(waste.imol['P'] * P_rec, waste.imol['NH3'])
+        treated.imol['P'] = max(0., waste.imol['P'] - P_recovered)
 
         # Total N recovered, 1:1 mol/mol N:P in struvite ((NH4)MgPO4·6(H2O))
-        treated.imol['NH3'] =  waste.imol['NH3'] - P_recovered
+        treated.imol['NH3'] = max(0., waste.imol['NH3'] - P_recovered)
 
-        # Total K recovered [kg K/hr]
-        treated.imol['K'] =  waste.imol['K'] * (1-self.K_rec)
+        # Total K recovered [kmol K/hr]
+        K_recovered = waste.imol['K'] * self.K_rec
+        treated.imol['K'] = waste.imol['K'] - K_recovered
 
         magnesium_hydroxide.empty()
         magnesium_carbonate.empty()
+        struvite.empty()
         magnesium_hydroxide.imol['MagnesiumHydroxide'] = waste.imol['P']*Mg_dose*(Mg_molar_split[0]/sum_splits)
         magnesium_carbonate.imol['MagnesiumCarbonate'] = waste.imol['P']*Mg_dose*(Mg_molar_split[1]/sum_splits)
         struvite.imol['Struvite'] = P_recovered
+        struvite.imol['K'] = K_recovered
         bag_filter.imass['FilterBag'] = self.N_tank * self.cycles_per_day / self.filter_reuse / 24 # bags/hr
 
 

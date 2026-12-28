@@ -178,7 +178,7 @@ class Toilet(SanUnit, Decay, isabstract=True):
         CH4_factor : float
             Factor to convert COD removal to CH4 emission.
         N2O_factor : float
-            Factor to convert COD removal to N2O emission.
+            Factor to convert N removal to N2O emission.
 
         Returns
         -------
@@ -190,8 +190,9 @@ class Toilet(SanUnit, Decay, isabstract=True):
             Fugitive N2O gas (after emptying).
         '''
         COD_rmvd = waste.COD*(1-empty_ratio)/1e3*waste.F_vol
+        N_rmvd = waste.TN*(1-empty_ratio)/1e3*waste.F_vol
         CH4.imass['CH4'] += COD_rmvd * CH4_factor
-        N2O.imass['N2O'] += COD_rmvd * N2O_factor
+        N2O.imass['N2O'] += N_rmvd * N2O_factor
         waste.mass *= empty_ratio
 
     @property
@@ -423,7 +424,7 @@ class ReinventedToilet(Toilet):
             mixed_in.imass['NonNH3'] -= NonNH3_rmd
 
             # Energy/N loss due to degradation
-            mixed_in._COD = tot_COD_kg * 1e3 / mixed_in.F_vol # accounting for COD loss in leachate
+            mixed_in._COD = tot_COD_kg * 1e3 / mixed_in.F_vol if mixed_in.F_vol else 0. # accounting for COD loss in leachate
             Decay._first_order_run(self, waste=mixed_in, treated=mixed_out, CH4=CH4, N2O=N2O)
         else:
             mixed_out.copy_like(mixed_in)
@@ -790,6 +791,7 @@ class PitLatrine(Toilet):
         # All composite variables in mg/L
         # Leaching, COD changes due to leaching is not considered
         if self.if_leaching:
+            leachate.empty()
             # Additional assumption not in ref [1]
             leachate.imass['H2O'] = mixed_in.imass['H2O'] * self.liq_leaching
             leachate.imass['NH3'], leachate.imass['NonNH3'] = \
@@ -798,6 +800,8 @@ class PitLatrine(Toilet):
             leachate.imass['P'] = mixed_in.imass['P'] * self.P_leaching
             leachate.imass['K'] = mixed_in.imass['K'] * self.K_leaching
             mixed_in.mass -= leachate.mass
+        else:
+            leachate.empty()
 
         # Air emission
         if self.if_air_emission:
@@ -809,7 +813,7 @@ class PitLatrine(Toilet):
             mixed_in.imass['NonNH3'] -= NonNH3_rmd
             
             # Energy/N loss due to degradation
-            mixed_in._COD = tot_COD_kg * 1e3 / mixed_in.F_vol # accounting for COD loss in leachate
+            mixed_in._COD = tot_COD_kg * 1e3 / mixed_in.F_vol if mixed_in.F_vol else 0. # accounting for COD loss in leachate
             Decay._first_order_run(self, waste=mixed_in, treated=mixed_out, CH4=CH4, N2O=N2O)
         else:
             mixed_out.copy_like(mixed_in)
@@ -831,7 +835,7 @@ class PitLatrine(Toilet):
             mixed_COD = mixed_out._COD * mixed_out.F_vol
             mixed_out.imass['H2O'] -= diff
             mixed_out.imass['H2O'] = max(0, mixed_out.imass['H2O'])
-            mixed_out._COD = mixed_COD / mixed_out.F_vol
+            mixed_out._COD = mixed_COD / mixed_out.F_vol if mixed_out.F_vol else 0.
 
         self._scale_up_outs()
 
@@ -1114,7 +1118,7 @@ class UDDT(Toilet):
         sol_COD = _COD*self.ins[1].F_vol/1e3
         mixed_sol = self._mixed_sol
         mixed_sol.mix_from(self.ins[1:])
-        mixed_sol._COD = sol_COD*1e3/mixed_sol.F_vol
+        mixed_sol._COD = sol_COD*1e3/mixed_sol.F_vol if mixed_sol.F_vol else 0.
         sol.copy_like(mixed_sol)
         
         struvite.phase = HAP.phase = 's'
@@ -1139,21 +1143,30 @@ class UDDT(Toilet):
 
         # N and P losses due to struvite and hydroxyapatite (HAp)
         if self.if_prep_loss:
-            # Struvite
+            # Struvite (solve in mol/L = kmol/m3 to match Ksp units)
             NH3_mol = liq.imol['NH3']
             P_mol = liq.imol['P']
             Mg_mol = liq.imol['Mg']
-            Ksp = 10**(-self.struvite_pKsp)
-            # Ksp = (initial N - struvite)(initial P - struvite)(initial Mg - struvite)
-            coeff = [1, -(NH3_mol+P_mol+Mg_mol),
-                     (NH3_mol*P_mol + P_mol*Mg_mol + Mg_mol*NH3_mol),
-                     (Ksp - NH3_mol*P_mol*Mg_mol)]
-            struvite_mol = 0
-            for i in np.roots(coeff):
-                if 0 < i < min(NH3_mol, P_mol, Mg_mol):
-                    struvite_mol = i
-            struvite.imol['Struvite'] = \
-                max(0, min(NH3_mol, P_mol, Mg_mol, struvite_mol))
+            F_vol = liq.F_vol
+            struvite_mol = 0.
+            if F_vol > 0 and min(NH3_mol, P_mol, Mg_mol) > 0:
+                NH3_c = NH3_mol / F_vol
+                P_c = P_mol / F_vol
+                Mg_c = Mg_mol / F_vol
+                Ksp = 10**(-self.struvite_pKsp)
+                # Ksp = (initial N - struvite)(initial P - struvite)(initial Mg - struvite)
+                coeff = [1, -(NH3_c+P_c+Mg_c),
+                         (NH3_c*P_c + P_c*Mg_c + Mg_c*NH3_c),
+                         (Ksp - NH3_c*P_c*Mg_c)]
+                min_c = min(NH3_c, P_c, Mg_c)
+                struvite_c = 0.
+                for i in np.roots(coeff):
+                    if np.isclose(i.imag, 0, atol=1e-12):
+                        r = i.real
+                        if 0 < r < min_c:
+                            struvite_c = r
+                struvite_mol = max(0., min(NH3_mol, P_mol, Mg_mol, struvite_c * F_vol))
+            struvite.imol['Struvite'] = struvite_mol
             liq.imol['NH3'] -= struvite_mol
             liq.imol['P'] -= struvite_mol
             liq.imol['Mg'] -= struvite_mol
@@ -1173,8 +1186,8 @@ class UDDT(Toilet):
             HAP.empty()
 
         # Onsite treatment
-        if self.if_treatment:
-            NH3_mmol = liq.imol['NH3'] * 1e3
+        if self.if_treatment and liq.F_vol > 0 and liq.F_mass > 0:
+            NH3_mmol = liq.imol['NH3'] / liq.F_vol * 1e3 # mmol/L (kmol/m3 = mol/L)
             ur_DM = 1 - liq.imass['H2O']/liq.F_mass
             pKa = 0.09018 + (2729.92/self.T)
             f_NH3_Emerson = 1 / (10**(pKa-self.ur_pH)+1)
@@ -1184,12 +1197,15 @@ class UDDT(Toilet):
                 (alpha + ((1-alpha)*(f_NH3_Emerson**beta)))
             NH3_conc = NH3_mmol * f_NH3_Pitzer
 
-            # Time (in days) to reach desired inactivation level
-            self.treatment_tau = ((3.2 + self.log_removal) \
-                             / (10**(-3.7+0.062*(self.T-273.15)) * (NH3_conc**0.7))) \
-                        * 1.14*self.safety_factor
-            # Total volume in m3
-            self.treatment_V = self.treatment_tau * liq.F_vol*24
+            if NH3_conc > 0:
+                # Time (in days) to reach desired inactivation level
+                self.treatment_tau = ((3.2 + self.log_removal) \
+                                 / (10**(-3.7+0.062*(self.T-273.15)) * (NH3_conc**0.7))) \
+                            * 1.14*self.safety_factor
+                # Total volume in m3
+                self.treatment_V = self.treatment_tau * liq.F_vol*24
+            else:
+                self.treatment_tau = self.treatment_V = 0
         else:
             self.treatment_tau = self.treatment_V = 0
 
@@ -1201,12 +1217,13 @@ class UDDT(Toilet):
             t = self.collection_period
             mixed = sol.copy()
             mixed.mix_from(self.ins[1:])
-            fec_moi_int = mixed.imass['H2O']/mixed.F_mass
-            fec_moi = MC_min + (fec_moi_int-MC_min)/(r*t)*(1-np.exp(-r*t))
-            dry_mass = sol.F_mass-sol.imass['H2O']
-            tot_mass = (sol.F_mass-sol.imass['H2O']) / (1-fec_moi)
-            sol.imass['H2O'] = tot_mass - dry_mass
-            sol._COD = sol_COD*1e3/sol.F_vol
+            if mixed.F_mass > 0:
+                fec_moi_int = mixed.imass['H2O']/mixed.F_mass
+                fec_moi = MC_min + (fec_moi_int-MC_min)/(r*t)*(1-np.exp(-r*t)) if r*t else fec_moi_int
+                dry_mass = sol.F_mass-sol.imass['H2O']
+                tot_mass = dry_mass / (1-fec_moi)
+                sol.imass['H2O'] = tot_mass - dry_mass
+                sol._COD = sol_COD*1e3/sol.F_vol if sol.F_vol else 0.
 
         self._vault_V = sol.F_vol*self.collection_period*24 # in day
 
