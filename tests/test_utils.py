@@ -78,7 +78,8 @@ def test_copy_attr_respects_skip_and_same_options():
     from qsdsan.utils import copy_attr
 
     class Slots:
-        __slots__ = ('kept', 'skipped', 'shared')
+        # `shared` comes first, the slots after it must still be copied
+        __slots__ = ('shared', 'kept', 'skipped')
 
     original = Slots()
     original.kept = [1]
@@ -113,7 +114,7 @@ def test_register_with_prefix_handles_explicit_and_ticket_ids():
 
     class Registered:
         registry = Registry()
-        tickets = iter(('1', '2'))
+        tickets = iter(('1', '2', '3'))
 
         def _take_ticket(self):
             return next(self.tickets)
@@ -125,6 +126,10 @@ def test_register_with_prefix_handles_explicit_and_ticket_ids():
     second = Registered()
     register_with_prefix(second, 'unit', 'pump')
     assert second.registry.data['unit_pump'] is second
+
+    third = Registered()
+    register_with_prefix(third, 'unit', None)
+    assert third.registry.data['unit_2'] is third
 
 
 def test_sum_system_utility_handles_power_heat_and_invalid_utility():
