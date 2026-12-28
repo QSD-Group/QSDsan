@@ -17,6 +17,7 @@ for license details.
 from warnings import warn
 from . import Component, Components
 from .utils import load_data, get_stoichiometric_coeff
+from .utils.parsing import _parse_expression
 from thermosteam.utils import chemicals_user, read_only
 from thermosteam import settings
 import numpy as np
@@ -42,10 +43,6 @@ def _simplify(*args, **kwargs):
 def _lambdify(*args, **kwargs):
     from sympy import lambdify
     return lambdify(*args, **kwargs)
-
-def _parse_expr(*args, **kwargs):
-    from sympy.parsing.sympy_parser import parse_expr
-    return parse_expr(*args, **kwargs)
 
 class UndefinedProcess(AttributeError):
     '''AttributeError regarding undefined Component objects.'''
@@ -328,6 +325,10 @@ class Process:
         ID of the reference :class:`Component` object of the process rate.
     rate_equation : str, optional
         The kinetic rate equation of the process. The default is None.
+        Expressions support numeric literals, arithmetic, symbolic names, and
+        common mathematical functions such as ``exp``, ``log``, ``sqrt``,
+        ``Min``, and ``Max``. Arbitrary Python syntax and function calls are
+        rejected.
     components=None : class:`CompiledComponents`, optional
         Components corresponding to each entry in the stoichiometry array,
         defaults to all components set in the system (i.e., through :func:`set_thermo`).
@@ -710,7 +711,7 @@ class Process:
         if eq is not None:
             state_symbols = {c: _symbols(c) for c in self._components.IDs}
             params = self._parameters
-            self._rate_equation = _parse_expr(str(eq), {**state_symbols, **params})
+            self._rate_equation = _parse_expression(str(eq), {**state_symbols, **params})
         else: self._rate_equation = None
 
     def _rate_eq2func(self):
@@ -1046,7 +1047,9 @@ class Processes:
             equations as the last column.
 
             [2] Entries of stoichiometric coefficients can be symbolic or numerical.
-            Blank cells are considered zero.
+            Blank cells are considered zero. Symbolic coefficients and rate equations
+            support mathematical expressions only; arbitrary Python syntax and
+            function calls are rejected.
 
             [3] Unknown stoichiometric coefficients to solve for using conservation
             rules should be uniformly written as '?'.

@@ -14,6 +14,7 @@ Please refer to https://github.com/QSD-Group/QSDsan/blob/main/LICENSE.txt
 for license details.
 '''
 
+import ast
 import numpy as np
 from ..units_of_measure import parse_lca_unit
 
@@ -27,9 +28,87 @@ __all__ = (
 # %%
 
 def _load_sympy():
-    from sympy import symbols, sympify, simplify, Matrix, solve
-    from sympy.parsing.sympy_parser import parse_expr
-    return symbols, sympify, simplify, Matrix, solve, parse_expr
+    from sympy import symbols, simplify, Matrix, solve
+    return symbols, simplify, Matrix, solve
+
+
+_SAFE_FUNCTIONS = (
+    'Abs', 'Max', 'Min', 'Rational',
+    'exp', 'log', 'sqrt', 'sign', 'ceiling', 'floor',
+    'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
+    'sinh', 'cosh', 'tanh', 'asinh', 'acosh', 'atanh',
+)
+
+
+def _parse_expression(expression, local_dict):
+    '''Parse a mathematical expression without evaluating arbitrary Python.
+
+    Numeric literals, arithmetic operators, symbolic names, and a fixed set of
+    SymPy functions are supported. Bare names not in ``local_dict`` become SymPy
+    symbols for backward compatibility. Other Python syntax, including strings,
+    attribute access, subscripts, and arbitrary function calls, is rejected.
+    '''
+    import sympy
+
+    functions = {name: getattr(sympy, name) for name in _SAFE_FUNCTIONS}
+    constants = {'E': sympy.E, 'pi': sympy.pi}
+
+    def unsupported(node):
+        return ValueError(
+            f'{type(node).__name__} is not supported in mathematical expression '
+            f'{expression!r}.'
+        )
+
+    def evaluate(node):
+        if isinstance(node, ast.Expression):
+            return evaluate(node.body)
+        if isinstance(node, ast.Constant):
+            value = node.value
+            if type(value) is int: return sympy.Integer(value)
+            if type(value) is float: return sympy.Float(value)
+            raise unsupported(node)
+        if isinstance(node, ast.Name):
+            name = node.id
+            if name.startswith('_'):
+                raise ValueError(
+                    f'Name {name!r} is not allowed in mathematical expression '
+                    f'{expression!r}.'
+                )
+            if name in local_dict: return local_dict[name]
+            if name in constants: return constants[name]
+            return sympy.Symbol(name)
+        if isinstance(node, ast.UnaryOp):
+            value = evaluate(node.operand)
+            if isinstance(node.op, ast.UAdd): return value
+            if isinstance(node.op, ast.USub): return -value
+            raise unsupported(node.op)
+        if isinstance(node, ast.BinOp):
+            left = evaluate(node.left)
+            right = evaluate(node.right)
+            if isinstance(node.op, ast.Add): return left + right
+            if isinstance(node.op, ast.Sub): return left - right
+            if isinstance(node.op, ast.Mult): return left * right
+            if isinstance(node.op, ast.Div): return left / right
+            if isinstance(node.op, ast.Pow): return left ** right
+            if isinstance(node.op, ast.Mod): return sympy.Mod(left, right)
+            raise unsupported(node.op)
+        if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name): raise unsupported(node.func)
+            name = node.func.id
+            if name not in functions:
+                raise ValueError(
+                    f'Function {name!r} is not allowed in mathematical expression '
+                    f'{expression!r}.'
+                )
+            if node.keywords: raise unsupported(node)
+            return functions[name](*[evaluate(arg) for arg in node.args])
+        raise unsupported(node)
+
+    try:
+        tree = ast.parse(expression, mode='eval')
+    except SyntaxError as exc:
+        raise ValueError(f'Invalid mathematical expression {expression!r}.') from exc
+    return evaluate(tree)
 
 
 def dct_from_str(dct_str, sep=',', dtype='float'):
@@ -116,7 +195,7 @@ def get_ic(cmps, conservation_for):
     else: return None
 
 def symbolize(coeff_dct, components, conserved_for, parameters):
-    symbols, sympify, simplify, Matrix, solve, parse_expr = _load_sympy()
+    symbols, simplify, Matrix, solve = _load_sympy()
     n = sum([v in ('?', '-(?)') for v in coeff_dct.values()])
     if n > 0:
         unknowns = symbols('unknown0:%s' % n)
@@ -128,7 +207,8 @@ def symbolize(coeff_dct, components, conserved_for, parameters):
                 v_arr.append('unknown%s' % i)
                 i += 1
             else: v_arr.append(coeff_dct[cmp])
-        v = Matrix(sympify(v_arr, parameters))
+        v = Matrix([_parse_expression(i, parameters) if isinstance(i, str) else i
+                    for i in v_arr])
         ic = get_ic(components.subgroup(IDs), conserved_for)
         if ic.shape[1] != v.shape[0]: ic = ic.T
         equations = [i for i in simplify(ic * v).as_expr() if not i.is_number]
@@ -137,7 +217,7 @@ def symbolize(coeff_dct, components, conserved_for, parameters):
         del unknowns
     else:
         isa = isinstance
-        coeff_dct = {k: simplify(parse_expr(v, local_dict=parameters)) \
+        coeff_dct = {k: simplify(_parse_expression(v, parameters)) \
                      if isa(v, str) else v for k, v in coeff_dct.items()}
     return coeff_dct
 
