@@ -132,6 +132,8 @@ class Trucking(SanUnit):
     def _design(self):
         single = self.single_truck
         single.item = ImpactItem.get_item('Trucking') # in case it has been updated
+        if single.load <= 0:
+            raise ValueError(f'`load` must be positive, not {single.load}.')
         if single.load_type == 'volume':
             factor = auom('m3').conversion_factor(single.default_units['load'])
             N = self.F_vol_in*factor*single.interval/single.load
@@ -178,7 +180,7 @@ class Trucking(SanUnit):
         try:
             self._loss_ratio = float(i)
             self._loss_ratio_type = 'float'
-        except:
+        except (TypeError, ValueError):
             if isinstance(i, dict):
                 self._loss_ratio = i
                 self._loss_ratio_type = 'dict'

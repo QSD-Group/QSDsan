@@ -112,7 +112,7 @@ class Lagoon(SanUnit, Decay):
         treated = self.outs[0]
         treated_COD = treated._COD * treated.F_vol
         treated.imass['P'] *= 1 - self.P_removal
-        treated._COD = treated_COD/treated.F_vol
+        treated._COD = treated_COD/treated.F_vol if treated.F_vol else 0.
 
     _units = {
         'Single lagoon volume': 'm3',
@@ -220,7 +220,7 @@ class Lagoon(SanUnit, Decay):
     def lagoon_V(self):
         '''[float] Volume of the lagoon, [m3].'''
         if self._tau:
-            return self._tau*(self.F_vol_in)*24/self.N_lagoon
+            return self._tau*self.flow_rate/self.N_lagoon
         else:
             return self._lagoon_V
     @lagoon_V.setter
