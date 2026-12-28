@@ -13,7 +13,7 @@ for license details.
 
 
 
-__all__ = ('test_process', 'test_kinetic_reaction')
+__all__ = ('test_process', 'test_expression_security', 'test_kinetic_reaction')
 
 def test_process():
     import pytest, os, qsdsan.process_models as pc
@@ -199,6 +199,61 @@ def test_process():
     
     pc.create_asm2d_cmps()
         
+
+def test_expression_security(tmp_path):
+    import pytest
+    import pandas as pd
+    from qsdsan import Components, Process, Processes, set_thermo
+
+    cmps = Components.load_default()
+    set_thermo(cmps)
+    numeric_reaction = {'S_F': 1.0, 'X_B_Subst': -1.0}
+
+    def payload(marker):
+        return (
+            "0*__import__('pathlib').Path("
+            f"{str(marker)!r}).write_text('executed')"
+        )
+
+    # Rate equations must not execute Python while loading a process matrix.
+    rate_marker = tmp_path / 'rate_marker'
+    data = pd.DataFrame({
+        'S_F': {'malicious_rate': 1.0},
+        'X_B_Subst': {'malicious_rate': -1.0},
+        'rate': {'malicious_rate': f'X_B_Subst + {payload(rate_marker)}'},
+    })
+    matrix_path = tmp_path / 'malicious.tsv'
+    data.to_csv(matrix_path, sep='\t')
+    with pytest.raises(ValueError, match='not supported|not allowed'):
+        Processes.load_from_file(path=str(matrix_path), components=cmps,
+                                 conserved_for=(), compile=False)
+
+    # This covers the direct coefficient parser used when no unknowns are present.
+    stoich_marker = tmp_path / 'stoich_marker'
+    with pytest.raises(ValueError, match='not supported|not allowed'):
+        Process('malicious_stoichiometry',
+                {'S_F': 1.0, 'X_B_Subst': f'-1 + {payload(stoich_marker)}'},
+                ref_component='X_B_Subst', components=cmps, conserved_for=())
+
+    # Coefficients parsed alongside unknowns previously took a separate sympify path.
+    unknown_marker = tmp_path / 'unknown_marker'
+    with pytest.raises(ValueError, match='not supported|not allowed'):
+        Process('malicious_unknown_stoichiometry',
+                {'S_F': '?', 'X_B_Subst': f'-1 + {payload(unknown_marker)}'},
+                ref_component='X_B_Subst', components=cmps, conserved_for=('COD',))
+
+    assert not rate_marker.exists()
+    assert not stoich_marker.exists()
+    assert not unknown_marker.exists()
+
+    valid = Process('valid_math', numeric_reaction,
+                    ref_component='X_B_Subst',
+                    rate_equation=('exp(-X_B_Subst) + log(X_B_Subst) + sqrt(X_B_Subst) '
+                                   '+ Min(X_B_Subst, 1) + Max(X_B_Subst, 0) '
+                                   '+ Abs(X_B_Subst)'),
+                    components=cmps, conserved_for=())
+    assert valid.rate_equation is not None
+
 
 def test_kinetic_reaction():
     import pytest
