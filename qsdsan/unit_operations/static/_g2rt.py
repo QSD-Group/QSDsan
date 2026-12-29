@@ -487,7 +487,11 @@ class mSCWOConcentratorModule(SanUnit):
                            mscwo_liquid_in.imass[solubles] +
                            mscwo_ash_in.imass[solubles])
         excess_water.imass['H2O'] = self.excess_water_recirculation * (tot_H2O_in - waste_out.imass['H2O']) * self.excess_water_recirculate_ratio
-        excess_water.imass[solubles] = self.excess_water_recirculation * tot_solubles_in * self.excess_water_recirculate_ratio
+        excess_water.imass[solubles] = np.minimum(
+            self.excess_water_recirculation * tot_solubles_in * self.excess_water_recirculate_ratio,
+            waste_out.imass[solubles],
+        )
+        waste_out.imass[solubles] -= excess_water.imass[solubles]
         water_vapor.imass['H2O'] = tot_H2O_in - waste_out.imass['H2O'] - excess_water.imass['H2O'] #kg H2O/hr
         # Store the calculated value of water_vapor.imass['H2O'] for use in the _cost function
         if self.extreme:
@@ -506,7 +510,6 @@ class mSCWOConcentratorModule(SanUnit):
         # 44/12/16 are the molecular weights of CO2, C, and CH4, respectively
         waste_out.imass['sCOD'] -= (
             (self.drying_CO2_to_air/44*12+drying_CH4_to_air/16*12) / self.carbon_COD_ratio
-            + excess_water.imass['sCOD']
             )
         water_vapor.imass['P'] = self.P_loss * waste_out.imass['P']
         water_vapor.imass['K'] = self.K_loss * waste_out.imass['K']
@@ -718,7 +721,7 @@ class VolumeReductionCombustor(SanUnit):
         NH3.imass['NH3'] = (solid_cakes.imass['NH3']+solid_cakes.imass['NonNH3']) * self.NH3_emission_factor/14*17
         #gas
         gas.imass['CO2'] = ((solid_cakes.imass['sCOD']+solid_cakes.imass['xCOD']) * self.carbon_COD_ratio * self.combustion_C_loss /12 *44 
-                            + cmps['WoodPellet']._i_C * wood_pellets.imass['WoodPellet']
+                            + cmps['WoodPellet']._i_C * wood_pellets.imass['WoodPellet'] /12 *44
                             #assume all carbon in wood pellets convert to CO2
                             )
         self.CO2_from_solids = (solid_cakes.imass['sCOD']+solid_cakes.imass['xCOD']) * self.carbon_COD_ratio * self.combustion_C_loss /12 *44 #kg/hr
@@ -1371,7 +1374,11 @@ class VRConcentrator(SanUnit):
 
         NH3_gas.imass['NH3'] = drying_NH3_to_air * (1-self.NH3_to_N2O) # kg NH3 /hr
         excess_water.imass['H2O'] = self.excess_water_recirculation * (waste_in.imass['H2O'] - waste_out.imass['H2O']) * self.excess_water_recirculate_ratio
-        excess_water.imass[solubles] = self.excess_water_recirculation * waste_in.imass[solubles] * self.excess_water_recirculate_ratio
+        excess_water.imass[solubles] = np.minimum(
+            self.excess_water_recirculation * waste_in.imass[solubles] * self.excess_water_recirculate_ratio,
+            waste_out.imass[solubles],
+        )
+        waste_out.imass[solubles] -= excess_water.imass[solubles]
         water_vapor.imass['H2O'] = waste_in.imass['H2O'] - waste_out.imass['H2O'] -excess_water.imass['H2O']  #kg H2O/hr
         # Store the calculated value of water_vapor.imass['H2O'] for use in the _cost function
         self.water_vapor_H2O = water_vapor.imass['H2O'] 
@@ -1381,8 +1388,9 @@ class VRConcentrator(SanUnit):
                                 excess_water.COD * excess_water.F_vol
                                 ) / 1000) # kg CO2 /hr
         # 44/12/16 are the molecular weights of CO2, C, and CH4, respectively
-        waste_out.imass['sCOD'] -=  ((self.drying_CO2_to_air/44*12+drying_CH4_to_air/16*12)/ self.carbon_COD_ratio + 
-                                     excess_water.imass['sCOD'])
+        waste_out.imass['sCOD'] -= (
+            (self.drying_CO2_to_air/44*12 + drying_CH4_to_air/16*12) / self.carbon_COD_ratio
+            )
         water_vapor.imass['P'] = self.P_loss * waste_out.imass['P']
         water_vapor.imass['K'] = self.K_loss * waste_out.imass['K']
         waste_out.imass['P'] *= (1-self.P_loss)
