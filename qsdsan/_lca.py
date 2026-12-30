@@ -759,6 +759,8 @@ class LCA:
                 operation_only=operation_only, annual=annual, time_frame=time_frame)
             impacts = dict.fromkeys((i.ID for i in self.indicators), 0.)
             if isinstance(allocated, dict):
+                # for one stream, the impacts are returned without the stream ID level
+                if len(streams) == 1: allocated = {streams[0].ID: allocated}
                 for s in streams:
                     d = allocated.get(getattr(s, 'ID', None))
                     if isinstance(d, dict):

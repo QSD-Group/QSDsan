@@ -215,6 +215,13 @@ def test_get_normalized_impacts():
     # allocation option returns a dict keyed by indicator
     d = lca.get_normalized_impacts(list(sys.streams), normalize_by='mass', allocate_by='mass')
     assert ind in d
+    # a single stream carries all of the allocated impacts (regression: this returned 0);
+    # the influent has its own impact item, which allocation excludes
+    for s in (influent, sys.products[0]):
+        allocated = lca.get_total_impacts(exclude_streams=(s,))[ind]
+        assert allocated > 0
+        assert lca.get_normalized_impacts(s, allocate_by='mass')[ind] == pytest.approx(
+            allocated/(s.F_mass*lca.lifetime_hr))
     with pytest.raises(ValueError):
         lca.get_normalized_impacts(influent, normalize_by='bogus')
 
