@@ -307,8 +307,16 @@ class TEA(BSTTEA):
         '''[:class:`qsdsan.WasteStream`] System product streams.'''
         return self._products
 
-    # `discount_rate` is inherited from BioSTEAM: it equals IRR when inflation_rate
-    # is 0 and the Fisher nominal rate (1 + IRR)*(1 + inflation_rate) - 1 otherwise.
+    @property
+    def discount_rate(self):
+        '''[float] Nominal discount rate used in discounting; equals `IRR` when `inflation_rate` is 0.'''
+        return BSTTEA.discount_rate.fget(self)
+    @discount_rate.setter
+    def discount_rate(self, i):
+        # Keep setter compatibility for existing code (e.g. TEA tutorial) that sets
+        # `tea.discount_rate`; the input is the real rate (`IRR`), so at nonzero
+        # `inflation_rate` the getter returns the Fisher nominal rate.
+        self.IRR = i
 
     @property
     def CEPCI(self):

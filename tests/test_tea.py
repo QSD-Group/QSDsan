@@ -99,6 +99,11 @@ def test_tea_metric_relationships():
     tea, sys = _example_tea()
     assert tea.IRR == 0.05
     assert tea.discount_rate == pytest.approx(0.05)
+    # Setter sets the real rate `IRR` (kept compatible with tutorial 7)
+    tea.discount_rate = 0.08
+    assert tea.IRR == 0.08
+    assert tea.discount_rate == pytest.approx(0.08)
+    tea.discount_rate = 0.05
     assert tea.VOC == pytest.approx(tea.material_cost + tea.utility_cost)
     assert tea.AOC == pytest.approx(tea.FOC + tea.VOC)
     assert tea.EAC == pytest.approx(tea.annualized_CAPEX + tea.AOC)
@@ -410,6 +415,9 @@ def test_inflation_uses_BioSTEAM_nominal_discount_rate():
                 inflation_rate=0.04, simulate_system=False)
     assert t0.discount_rate == pytest.approx(t0.IRR)
     assert t4.discount_rate == pytest.approx((1 + t4.IRR) * (1 + 0.04) - 1)
+    t4.discount_rate = 0.06  # setter sets real IRR; getter returns nominal rate
+    assert t4.IRR == 0.06 and t4.discount_rate == pytest.approx(1.06 * 1.04 - 1)
+    t4.discount_rate = 0.05
 
     # Setting IRR to the solved real IRR must give NPV = 0 under inflation
     # (also for t0 at zero inflation; real IRRs need not match across inflation
