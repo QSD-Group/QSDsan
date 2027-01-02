@@ -6,7 +6,7 @@ This document records notable changes to `QSDsan <https://github.com/QSD-Group/Q
 
 `1.5.6`_
 --------
-- Fixed several :class:`~.TEA` parameter-handling bugs: ``uptime_ratio`` passed at construction was previously ignored, ``lang_factor`` could never be set, and ``tea_kwargs`` mutated shared defaults across instances. ``inflation_rate`` now follows BioSTEAM's nominal discount rate via Fisher's equation while ``IRR`` is the real rate; construction-schedule reassignment and zero discount rate (annualized metrics), integer ``system_add_OPEX``, and empty ``units=[]`` annualization edge cases are also fixed.
+- Fixed several :class:`~.TEA` parameter-handling bugs: ``uptime_ratio`` passed at construction was previously ignored, ``lang_factor`` could never be set, and ``tea_kwargs`` mutated shared defaults across instances (`PR #183 <https://github.com/QSD-Group/QSDsan/pull/183>`_). Reading ``tea.discount_rate`` now returns BioSTEAM's nominal discount rate (via Fisher's equation when ``inflation_rate`` is nonzero) while ``IRR`` and ``tea.discount_rate = r`` assignments set the real rate; construction-schedule reassignment and zero discount rate (annualized metrics), integer ``system_add_OPEX``, and empty ``units=[]`` annualization edge cases are also fixed.
 
 - Security: reaction stoichiometry and rate strings (via ``symbolize`` and rate-equation parsing) now use a restricted AST evaluator instead of SymPy's general-purpose string parser, fixing arbitrary code execution (`#177 <https://github.com/QSD-Group/QSDsan/issues/177>`_, `PR #178 <https://github.com/QSD-Group/QSDsan/pull/178>`_). Standard arithmetic and common math functions (e.g., ``exp``, ``log``, ``sqrt``, trigonometric/hyperbolic functions) still work, but strings, attribute access, subscripts, underscore-prefixed names, and other function calls now raise ``ValueError``.
 
@@ -24,7 +24,7 @@ This document records notable changes to `QSDsan <https://github.com/QSD-Group/Q
 
 - Updated BioSTEAM and Thermosteam integration and CI pins to BioSTEAM ``2.56.1`` and Thermosteam ``0.56.0``, including reactor initialization compatibility with the newer BioSTEAM argument (`PR #161 <https://github.com/QSD-Group/QSDsan/pull/161>`_, `PR #171 <https://github.com/QSD-Group/QSDsan/pull/171>`_). Minimum runtime dependency bounds in ``pyproject.toml`` are unchanged.
 
-- Expanded the TEA tutorial with walkthroughs of capital-cost overrides (``CAPEX`` and ``lang_factor``), loan financing settings and BioSTEAM PR #270 loan behavior, and ``inflation_rate`` with Fisher nominal discounting.
+- Expanded the TEA tutorial with walkthroughs of capital-cost overrides (``CAPEX`` and ``lang_factor``), loan financing settings and BioSTEAM PR #270 loan behavior, and ``inflation_rate`` with Fisher nominal discounting (`PR #183 <https://github.com/QSD-Group/QSDsan/pull/183>`_).
 
 
 `1.5.5`_
