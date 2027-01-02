@@ -24,7 +24,7 @@ This document records notable changes to `QSDsan <https://github.com/QSD-Group/Q
 
 - Updated BioSTEAM and Thermosteam integration and CI pins to BioSTEAM ``2.56.1`` and Thermosteam ``0.56.0``, including reactor initialization compatibility with the newer BioSTEAM argument (`PR #161 <https://github.com/QSD-Group/QSDsan/pull/161>`_, `PR #171 <https://github.com/QSD-Group/QSDsan/pull/171>`_). Minimum runtime dependency bounds in ``pyproject.toml`` are unchanged.
 
-- Expanded the TEA tutorial with walkthroughs of capital-cost overrides (``CAPEX`` and ``lang_factor``), loan financing settings and BioSTEAM PR #270 loan behavior, and ``inflation_rate`` with Fisher nominal discounting (`PR #183 <https://github.com/QSD-Group/QSDsan/pull/183>`_).
+- Expanded the TEA tutorial with walkthroughs of capital-cost overrides (``CAPEX`` and ``lang_factor``), loan financing settings, and ``inflation_rate`` with Fisher nominal discounting (`PR #183 <https://github.com/QSD-Group/QSDsan/pull/183>`_).
 
 
 `1.5.5`_
