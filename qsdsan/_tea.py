@@ -114,7 +114,11 @@ class TEA(BSTTEA):
         If None (default), the current ``qsdsan.CEPCI`` (i.e., ``biosteam.CE``) is
         left unchanged; pass a value (e.g., ``qsdsan.CEPCI_by_year[2023]``) to set it.
     CAPEX : float
-        Total capital expenditure. When provided, overrides ``installed_equipment_cost``.
+        Lump-sum installed equipment cost override. When nonzero, overrides
+        ``installed_equipment_cost``; the default ``0.`` means not set and falls
+        back to unit costs (or ``lang_factor``). Note that the ``CAPEX`` property
+        on a TEA instance returns ``TCI`` (fixed capital investment plus working
+        capital).
     lang_factor : float or None
         Multiplier applied to total equipment purchase cost to estimate installed
         cost. Mutually exclusive with ``CAPEX``; leave as ``None`` when ``CAPEX``
