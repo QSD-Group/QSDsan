@@ -4,11 +4,32 @@ Change Log
 This document records notable changes to `QSDsan <https://github.com/QSD-Group/QSDsan>`_. We aim to follow `Semantic Versioning <https://semver.org/>`_.
 
 
-`1.5.5`_
+`1.5.6`_
 --------
 - Fixed several :class:`~.TEA` parameter-handling bugs: ``uptime_ratio`` passed at construction was previously ignored, ``lang_factor`` could never be set, and ``tea_kwargs`` mutated shared defaults across instances. ``inflation_rate`` now follows BioSTEAM's nominal discount rate via Fisher's equation while ``IRR`` is the real rate; construction-schedule reassignment and zero discount rate (annualized metrics), integer ``system_add_OPEX``, and empty ``units=[]`` annualization edge cases are also fixed.
 
+- Security: reaction stoichiometry and rate strings (via ``symbolize`` and rate-equation parsing) now use a restricted AST evaluator instead of SymPy's general-purpose string parser, fixing arbitrary code execution (`#177 <https://github.com/QSD-Group/QSDsan/issues/177>`_, `PR #178 <https://github.com/QSD-Group/QSDsan/pull/178>`_). Standard arithmetic and common math functions (e.g., ``exp``, ``log``, ``sqrt``, trigonometric/hyperbolic functions) still work, but strings, attribute access, subscripts, underscore-prefixed names, and other function calls now raise ``ValueError``.
+
+- Fixed ``LCA.get_normalized_impacts`` returning 0 for every indicator when ``allocate_by`` was set and there was only one allocated stream (``get_allocated_impacts`` returns a flat indicator dict in that case; `PR #181 <https://github.com/QSD-Group/QSDsan/pull/181>`_).
+
+- Fixed stoichiometry, mass-balance, and debugging leftovers in ADM/ASM junction converters (e.g., ``ADMtoASM`` soluble-nitrogen coefficient and ``ADM1ptomASM2d``/``mASM2dtoADM1p`` struvite index) and derivative, parameter, and kinetic bugs in ``ADM1``, ``ADM1p``, ``ASM2d``/``mASM2d``, and ``PM2`` models (`PR #164 <https://github.com/QSD-Group/QSDsan/pull/164>`_, `PR #165 <https://github.com/QSD-Group/QSDsan/pull/165>`_). Also removed leftover ``breakpoint()`` calls that could drop dynamic simulations into an interactive debugger.
+
+- Fixed dynamic clarifier, aeration, and membrane unit bugs: ``PrimaryClarifierBSM2`` steady-state reactions used the flow-smoothing time constant instead of the hydraulic retention time ``V/Q``, ``FlatBottomCircularClarifier`` and ``DiffusedAeration.Omega`` edge cases were corrected, and ``AnMBR`` membrane area/cost/sizing and ``GasExtractionMembrane``/``MetalDosage`` runtime bugs were fixed (`#162 <https://github.com/QSD-Group/QSDsan/issues/162>`_, `PR #163 <https://github.com/QSD-Group/QSDsan/pull/163>`_, `PR #166 <https://github.com/QSD-Group/QSDsan/pull/166>`_).
+
+- Fixed widespread unit-conversion, mass-balance, initialization, and construction-cost scaling bugs across static wastewater units, including ``InternalCirculationRx``, ``PolishingFilter``, ``ActivatedSludgeProcess``, anaerobic digesters, ``SepticTank``, treatment beds, pumping/thickening/pasteurization units, ``ElectrochemicalCell``, and ``ReclaimerUltrafiltration`` (`PR #167 <https://github.com/QSD-Group/QSDsan/pull/167>`_, `PR #168 <https://github.com/QSD-Group/QSDsan/pull/168>`_, `PR #169 <https://github.com/QSD-Group/QSDsan/pull/169>`_). Representative effects include removal of double reaction/degassing in the internal-circulation reactor, correct concrete volumes and reactor height scaling in anaerobic digesters, and restored mass closure in ultrafiltration and electrochemical streams.
+
+- Fixed Celsius-to-Kelvin table conversions, nutrient mass balance, and initialization/caching bugs in biogenic-refinery, G2RT, toilet, and reactor static units (`PR #170 <https://github.com/QSD-Group/QSDsan/pull/170>`_). Follow-up G2RT fixes eliminated double-counted soluble nutrients in ``excess_water`` recirculation (which inflated phosphorus and potassium outputs) and corrected the combustor pellet ``CO2`` emission factor (`PR #180 <https://github.com/QSD-Group/QSDsan/pull/180>`_).
+
+- Fixed ``copy_attr`` (``qsdsan.utils.misc``) stopping at the first shared attribute in ``same`` (so later attributes were never copied) and ``register_with_prefix`` raising ``TypeError`` for ``ID=None`` (the default for ``Equipment``); `PR #176 <https://github.com/QSD-Group/QSDsan/pull/176>`_.
+
+- Updated BioSTEAM and Thermosteam integration and CI pins to BioSTEAM ``2.56.1`` and Thermosteam ``0.56.0``, including reactor initialization compatibility with the newer BioSTEAM argument (`PR #161 <https://github.com/QSD-Group/QSDsan/pull/161>`_, `PR #171 <https://github.com/QSD-Group/QSDsan/pull/171>`_). Minimum runtime dependency bounds in ``pyproject.toml`` are unchanged.
+
+
+`1.5.5`_
+--------
 - :func:`qsdsan.default` takes a new ``thermo`` argument (default ``False``) so it keeps the default thermo that ``biosteam.default`` now clears (BioSTEAM 2.55.6); pass ``thermo=True`` to clear it as well.
+
+- Raised the minimum Thermosteam version to ``0.55.7`` and added ``hensmith>=0.2.0`` as a required installation dependency (also pinned in CI release requirements).
 
 
 `1.5.4`_
@@ -374,6 +395,7 @@ Official release of ``QSDsan`` v1.0.0!
 .. _Trimmer et al.: https://doi.org/10.1021/acs.est.0c03296
 
 .. Commit links
+.. _1.5.6: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.6
 .. _1.5.5: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.5
 .. _1.5.4: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.4
 .. _1.5.3: https://github.com/QSD-Group/QSDsan/releases/tag/v1.5.3
