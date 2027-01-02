@@ -6,6 +6,8 @@ This document records notable changes to `QSDsan <https://github.com/QSD-Group/Q
 
 `1.5.5`_
 --------
+- Fixed several :class:`~.TEA` parameter-handling bugs: ``uptime_ratio`` passed at construction was previously ignored, ``lang_factor`` could never be set, and ``tea_kwargs`` mutated shared defaults across instances. ``inflation_rate`` now follows BioSTEAM's nominal discount rate via Fisher's equation while ``IRR`` is the real rate; construction-schedule reassignment and zero discount rate (annualized metrics), integer ``system_add_OPEX``, and empty ``units=[]`` annualization edge cases are also fixed.
+
 - :func:`qsdsan.default` takes a new ``thermo`` argument (default ``False``) so it keeps the default thermo that ``biosteam.default`` now clears (BioSTEAM 2.55.6); pass ``thermo=True`` to clear it as well.
 
 

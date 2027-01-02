@@ -24,6 +24,12 @@ __all__ = (
     'test_CEPCI_accessors',
     'test_simpletea_is_deprecated_alias',
     'test_agile_system_npv_charges_equipment_replacement',
+    'test_tea_init_uptime_ratio_and_opex_edge_cases',
+    'test_tea_kwargs_defaults_not_shared_across_instances',
+    'test_lang_factor_settable_and_mutually_exclusive_with_CAPEX',
+    'test_construction_schedule_reassignment_updates_start',
+    'test_inflation_uses_BioSTEAM_nominal_discount_rate',
+    'test_annualized_metrics_at_zero_discount_rate_and_empty_units',
     )
 
 import pytest
@@ -89,9 +95,10 @@ def _example_agile_system(flowsheet_ID, equipment_lifetime=0):
 # %%
 
 def test_tea_metric_relationships():
-    '''AOC/VOC/EAC/CAPEX identities and IRR<->discount_rate alias.'''
+    '''AOC/VOC/EAC/CAPEX identities and IRR<->discount_rate alias at zero inflation.'''
     tea, sys = _example_tea()
-    assert tea.IRR == tea.discount_rate == 0.05
+    assert tea.IRR == 0.05
+    assert tea.discount_rate == pytest.approx(0.05)
     assert tea.VOC == pytest.approx(tea.material_cost + tea.utility_cost)
     assert tea.AOC == pytest.approx(tea.FOC + tea.VOC)
     assert tea.EAC == pytest.approx(tea.annualized_CAPEX + tea.AOC)
@@ -293,6 +300,143 @@ def test_agile_system_npv_charges_equipment_replacement():
                       simulate_system=False).NPV
     # both are pure-cost systems (negative NPV); the replacement makes it more negative
     assert npv_repl < npv_norepl < 0
+
+
+def test_tea_init_uptime_ratio_and_opex_edge_cases():
+    '''Regression: `uptime_ratio` passed to `__init__` was overwritten by 1.'''
+    import qsdsan as qs
+    sys, u = _two_equipment_system('test_tea_uptime_init')
+    u.add_OPEX = 2.  # USD/hr at 100% unit uptime
+    sys.simulate()
+    tea = qs.TEA(sys, uptime_ratio=0.8, lifetime=10, simulate_system=False)
+    assert tea.uptime_ratio == pytest.approx(0.8)
+    assert tea.operating_hours == pytest.approx(0.8 * 8760.)
+    assert sys.operating_hours == pytest.approx(0.8 * 8760.)
+    # Unit `add_OPEX` scales with the unit's own uptime, not the system uptime
+    expected_unit_opex = 2. * u.uptime_ratio * 8760.
+    assert tea.unit_add_OPEX == pytest.approx(expected_unit_opex)
+
+    # Zero system uptime set post-init must not divide by zero
+    tea.uptime_ratio = 0.
+    assert tea.unit_add_OPEX == pytest.approx(expected_unit_opex)
+
+    # Integer `system_add_OPEX` is accepted like on `SanUnit.add_OPEX`
+    tea_int = qs.TEA(sys, system_add_OPEX=1000, simulate_system=False)
+    assert tea_int.system_add_OPEX == {'System additional OPEX': 1000}
+    assert tea_int.total_add_OPEX == pytest.approx(tea_int.unit_add_OPEX + 1000)
+
+
+def test_tea_kwargs_defaults_not_shared_across_instances():
+    '''Regression: `default_kwargs.update(tea_kwargs)` mutated global defaults.'''
+    import qsdsan as qs
+    import qsdsan._tea as tea_mod
+    snapshot = dict(tea_mod.default_kwargs)
+    sys, _ = _two_equipment_system('test_tea_kwargs_isolation')
+
+    t1 = qs.TEA(sys, simulate_system=False,
+                finance_interest=0.08, finance_years=7, finance_fraction=0.5,
+                inflation_rate=0.03, WC_over_FCI=0.15)
+    assert t1.finance_interest == 0.08 and t1.finance_years == 7
+    assert t1.inflation_rate == 0.03 and t1.WC_over_FCI == 0.15
+
+    # A subsequent TEA with no kwargs must get pristine defaults
+    t2 = qs.TEA(sys, simulate_system=False)
+    assert t2.finance_interest == 0 and t2.finance_years == 0 and t2.finance_fraction == 0
+    assert t2.inflation_rate == 0 and t2.WC_over_FCI == 0
+    assert tea_mod.default_kwargs == snapshot
+
+    # Unsupported kwargs warn rather than being silently swallowed
+    with pytest.warns(UserWarning):
+        t3 = qs.TEA(sys, unsupported_tea_kwarg=123, simulate_system=False)
+    assert not hasattr(t3, 'unsupported_tea_kwarg')
+
+
+def test_lang_factor_settable_and_mutually_exclusive_with_CAPEX():
+    '''Regression: `lang_factor` checked `self.CAPEX` (always TCI, never None).'''
+    import qsdsan as qs
+    sys, _ = _two_equipment_system('test_tea_lang_factor')
+    tea = qs.TEA(sys, lang_factor=3, simulate_system=False)
+    assert tea.lang_factor == 3.
+    assert tea.installed_equipment_cost == pytest.approx(tea.purchase_cost * 3.)
+
+    tea.lang_factor = None
+    assert tea.lang_factor is None
+    assert tea.installed_equipment_cost == pytest.approx(
+        sum(u.installed_cost for u in tea.units))
+    with pytest.raises(ValueError):
+        tea.lang_factor = 0.5
+
+    # Default CAPEX=0. is not an explicit capital override
+    tea_default = qs.TEA(sys, simulate_system=False)
+    tea_default.lang_factor = 3
+    assert tea_default.lang_factor == 3.
+
+    tea_capex = qs.TEA(sys, CAPEX=5e6, simulate_system=False)
+    with pytest.raises(AttributeError):
+        tea_capex.lang_factor = 3
+    assert tea_capex.lang_factor is None
+
+
+def test_construction_schedule_reassignment_updates_start():
+    '''Regression: post-init `construction_schedule` left `_start` stale.'''
+    import qsdsan as qs
+    sys, _ = _two_equipment_system('test_tea_schedule_reassign')
+
+    fresh_1y = qs.TEA(sys, construction_schedule=(1,), lifetime=10, simulate_system=False)
+    tea = qs.TEA(sys, construction_schedule=(0, 1), lifetime=10, simulate_system=False)
+    assert tea._start == 2
+    tea.construction_schedule = (1,)
+    assert tea._start == 1
+    assert tea.NPV == pytest.approx(fresh_1y.NPV)
+
+    sched_3y = (0.2, 0.3, 0.5)
+    tea.construction_schedule = sched_3y
+    fresh_3y = qs.TEA(sys, construction_schedule=sched_3y, lifetime=10, simulate_system=False)
+    assert tea._start == 3
+    assert tea.NPV == pytest.approx(fresh_3y.NPV)
+
+
+def test_inflation_uses_BioSTEAM_nominal_discount_rate():
+    '''With inflation, NPV discounts escalated cash flows at Fisher nominal rate.'''
+    import qsdsan as qs
+    sys, u = _two_equipment_system('test_tea_inflation_fisher')
+    u.ins[0].imol['Water'] = 10.
+    sys.simulate()
+    u.outs[0].price = 1.5
+
+    t0 = qs.TEA(sys, discount_rate=0.05, income_tax=0.21, lifetime=20,
+                inflation_rate=0., simulate_system=False)
+    t4 = qs.TEA(sys, discount_rate=0.05, income_tax=0.21, lifetime=20,
+                inflation_rate=0.04, simulate_system=False)
+    assert t0.discount_rate == pytest.approx(t0.IRR)
+    assert t4.discount_rate == pytest.approx((1 + t4.IRR) * (1 + 0.04) - 1)
+
+    # Setting IRR to the solved real IRR must give NPV = 0 under inflation
+    # (also for t0 at zero inflation; real IRRs need not match across inflation
+    # rates because BioSTEAM escalates the nominal depreciation basis).
+    t0.IRR = t0.solve_IRR()
+    assert t0.IRR > 0 and abs(t0.NPV) < 1e-3 * t0.FCI
+    irr4 = t4.solve_IRR()
+    assert irr4 > 0
+    t4.IRR = irr4
+    assert abs(t4.NPV) < 1e-3 * t4.FCI
+
+    # The cashflow table and NPV property use the same discount rate
+    tbl = t4.get_cashflow_table()
+    assert tbl['Cumulative NPV [MM$]'].iloc[-1] * 1e6 == pytest.approx(t4.NPV, rel=1e-8)
+
+
+def test_annualized_metrics_at_zero_discount_rate_and_empty_units():
+    '''Annuity factor at r=0 is the number of years; `units=[]` stays empty.'''
+    import qsdsan as qs
+    sys, _ = _two_equipment_system('test_tea_zero_discount_rate')
+    tea = qs.TEA(sys, discount_rate=0., lifetime=10, simulate_system=False)
+    assert tea._get_annuity_factor() == 10.
+    assert tea.annualized_NPV == pytest.approx(tea.NPV / 10.)
+    assert tea.annualized_CAPEX == pytest.approx(tea.net_earnings - tea.annualized_NPV)
+    assert tea.EAC == pytest.approx(tea.annualized_CAPEX + tea.AOC)
+    assert tea.annualized_equipment_cost > 0
+    assert tea.get_unit_annualized_equipment_cost(units=[]) == 0
 
 
 if __name__ == '__main__':

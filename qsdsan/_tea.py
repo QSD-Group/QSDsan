@@ -18,6 +18,7 @@ for license details.
 
 import biosteam as bst, qsdsan as qs
 from datetime import date
+from warnings import warn
 from biosteam import TEA as BSTTEA
 
 __all__ = ('TEA', 'SimpleTEA',)
@@ -67,12 +68,16 @@ class TEA(BSTTEA):
     system : obj
         The system this TEA is conducted for.
     discount_rate : float
-        Discount rate used in the discounted cash flow analysis.
-
-        .. note::
-
-            Herein ``discount_rate`` equals ``IRR`` (internal rate of return).
-            Technically, IRR equals the discount rate only when NPV is 0.
+        Real discount rate used in the discounted cash flow analysis, stored as
+        ``IRR`` (internal rate of return). When ``inflation_rate`` is 0 (default),
+        this equals the nominal discount rate ``tea.discount_rate`` used for
+        discounting. When ``inflation_rate`` is nonzero, cash flows are escalated
+        and discounted at the nominal rate ``(1 + discount_rate)*(1 + inflation_rate) - 1``
+        via Fisher's equation, following :class:`biosteam.TEA`.
+    inflation_rate : float
+        Annual inflation rate (default 0), passed as part of ``tea_kwargs``.
+        Nonzero values inflate nominal cash flows and are discounted at the
+        nominal rate derived from ``IRR`` and ``inflation_rate``.
 
     income_tax : float
         Combined tax rate (e.g., sum of national, state, and local levels)
@@ -148,7 +153,8 @@ class TEA(BSTTEA):
         Additional keyword arguments for the underlying cash flow model.
         Defaults (in parentheses): ``startup_months`` (0), ``startup_FOCfrac`` (1),
         ``startup_VOCfrac`` (1), ``startup_salesfrac`` (1), ``WC_over_FCI`` (0),
-        ``finance_interest`` (0), ``finance_years`` (0), ``finance_fraction`` (0).
+        ``finance_interest`` (0), ``finance_years`` (0), ``finance_fraction`` (0),
+        ``inflation_rate`` (0). Unrecognized keys issue a warning and are ignored.
 
     Examples
     --------
@@ -189,7 +195,7 @@ class TEA(BSTTEA):
     >>> # QSDsan's dependent packages (e.g., thermo)
     >>> tea.show() # doctest: +ELLIPSIS
     TEA: sys
-    NPV  : -259,...
+    NPV  : -239,...
 
     See Also
     --------
@@ -226,23 +232,21 @@ class TEA(BSTTEA):
         self._depreciation = None # initialize this attribute
         self.start_year = start_year
         self.lifetime = lifetime
-        self.uptime_ratio = 1.
+        self.uptime_ratio = uptime_ratio
         self.annual_maintenance = annual_maintenance
         self.annual_labor = annual_labor
         self.system_add_OPEX = {}.copy() if not system_add_OPEX else system_add_OPEX
         self.depreciation = depreciation
+        # The construction_schedule setter keeps `_start` (number of construction
+        # years, used by BioSTEAM cashflow indexing) synchronized with the schedule.
         self.construction_schedule = construction_schedule
-        # BioSTEAM's `start_year` means the cashflow year-0 offset (= number of
-        # construction years), which collides in name with QSDsan's calendar
-        # `start_year` (set above). Older BioSTEAM set `_start` as a side effect of
-        # the `construction_schedule` setter; newer BioSTEAM moved that assignment
-        # into its own `start_year` property, which QSDsan shadows. Set `_start`
-        # directly so cashflow indexing works on either BioSTEAM version.
-        self._start = len(self.construction_schedule)
         self.accumulate_interest_during_construction = accumulate_interest_during_construction
-        default_kwargs.update(tea_kwargs)
-        for k, v in default_kwargs.items():
-            setattr(self, k, v)
+        params = {**default_kwargs, **tea_kwargs}
+        unknown_kwargs = set(params) - set(default_kwargs)
+        if unknown_kwargs:
+            warn(f'Ignoring unsupported tea_kwargs: {sorted(unknown_kwargs)}', stacklevel=2)
+        for k in default_kwargs:
+            setattr(self, k, params[k])
         self._lang_factor = None
         self._CAPEX = CAPEX
         self.lang_factor = lang_factor
@@ -303,13 +307,8 @@ class TEA(BSTTEA):
         '''[:class:`qsdsan.WasteStream`] System product streams.'''
         return self._products
 
-    @property
-    def discount_rate(self):
-        '''[float] Interest rate used in discounting, same as `IRR` in :class:`biosteam.TEA`.'''
-        return self.IRR
-    @discount_rate.setter
-    def discount_rate(self, i):
-        self.IRR = i
+    # `discount_rate` is inherited from BioSTEAM: it equals IRR when inflation_rate
+    # is 0 and the Fisher nominal rate (1 + IRR)*(1 + inflation_rate) - 1 otherwise.
 
     @property
     def CEPCI(self):
@@ -334,6 +333,18 @@ class TEA(BSTTEA):
     @start_year.setter
     def start_year(self, i):
         self._start_year = i
+
+    @property
+    def construction_schedule(self):
+        '''[array] Fraction of total capital invested in each year prior to start-up.'''
+        return self._construction_schedule
+    @construction_schedule.setter
+    def construction_schedule(self, schedule):
+        BSTTEA.construction_schedule.fset(self, schedule)
+        # BioSTEAM's `start_year` property (which sets `_start`) is shadowed here by
+        # QSDsan's calendar `start_year`, so keep `_start` in sync with the schedule
+        # both at construction and when `construction_schedule` is reassigned.
+        self._start = len(self._construction_schedule)
 
     @property
     def lifetime(self):
@@ -385,14 +396,13 @@ class TEA(BSTTEA):
         return self._lang_factor or None
     @lang_factor.setter
     def lang_factor(self, i):
-        if self.CAPEX is not None:
-            if i is not None:
-                raise AttributeError('`CAPEX` provided, `lang_factor` cannot be set. '
-                                     'The calculated `lang_factor is` '
-                                     f'{self.installed_equipment_cost/self.purchase_cost:.1f}.')
-            else:
-                self._lang_factor = None
-        elif i >=1:
+        if i is None:
+            self._lang_factor = None
+        elif self._CAPEX:
+            raise AttributeError('`CAPEX` provided, `lang_factor` cannot be set. '
+                                 'The implied `lang_factor` is '
+                                 f'{self.installed_equipment_cost/self.purchase_cost:.1f}.')
+        elif i >= 1:
             self._lang_factor = float(i)
         else:
             raise ValueError('`lang_factor` must >= 1.')
@@ -464,7 +474,10 @@ class TEA(BSTTEA):
         tot = 0
         for u in self.units:
             add_OPEX = sum(v for v in u.add_OPEX.values())
-            tot += add_OPEX*u.uptime_ratio/self.uptime_ratio*self._operating_hours
+            # `add_OPEX` is per hour at 100% unit uptime, so it scales with the
+            # unit's own uptime (fraction of a 8760-hour year), independent of
+            # the system `uptime_ratio` (avoids division by zero at 0 system uptime).
+            tot += add_OPEX*u.uptime_ratio*8760.
         return tot
 
     @property
@@ -472,18 +485,16 @@ class TEA(BSTTEA):
         '''
         [dict] Annual additional system-wise operating expenditure
         (on top of the `add_OPEX` of each unit).
-        Float input will be automatically converted to a dict with the key being
+        Float/int input will be automatically converted to a dict with the key being
         "System additional OPEX".
         '''
-        return {'System additional OPEX': self._system_add_OPEX} \
-               if isinstance(self._system_add_OPEX, float) else self._system_add_OPEX
         return self._system_add_OPEX
     @system_add_OPEX.setter
     def system_add_OPEX(self, i):
-        if isinstance(i, float):
+        if isinstance(i, (float, int)):
             i = {'System additional OPEX': i}
         if not isinstance(i, dict):
-            raise TypeError('system_add_OPEX can only be float of dict, ' \
+            raise TypeError('system_add_OPEX can only be float, int, or dict, ' \
                             f'not {type(i).__name__}.')
         self._system_add_OPEX = i
 
@@ -503,6 +514,8 @@ class TEA(BSTTEA):
     def _get_annuity_factor(self, yrs=None):
         yrs = yrs or self._years
         r = self.discount_rate
+        if not r:
+            return float(yrs)
         return (1-(1+r)**(-yrs))/r
 
     @property
@@ -540,14 +553,14 @@ class TEA(BSTTEA):
 
         .. math::
 
-            annualized\ equipment\ cost = \frac{equipment\ installed\ cost}{(1-(1+r)^{-lifetime})}
+            annualized\ equipment\ cost = \frac{equipment\ installed\ cost \times r}{(1-(1+r)^{-lifetime})}
 
         .. note::
 
             Read the `tutorial <https://github.com/QSD-Group/QSDsan/blob/main/docs/source/tutorials/7_TEA.ipynb>`_
             about the difference between `annualized_CAPEX` and `annualized_equipment_cost`.
         '''
-        units = units or self.units
+        units = self.units if units is None else units
         try: iter(units)
         except: units = (units,)
         cost = 0
